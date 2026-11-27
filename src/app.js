@@ -142,8 +142,18 @@
   // =========================================================================
   // 2. ESTADO DE LA APLICACIÓN
   // =========================================================================
+  // R6.6 — el id de proyecto no colisiona: el reloj es monotónico dentro de la sesión,
+  // así dos proyectos creados en el mismo milisegundo obtienen ids distintos sin
+  // cambiar el esquema `proj-<ms>`.
+  let lastProjectIdMs = 0;
+  function newProjectId(clock) {
+    let ms = clock;
+    if (ms <= lastProjectIdMs) ms = lastProjectIdMs + 1;
+    lastProjectIdMs = ms;
+    return "proj-" + ms;
+  }
   const state = {
-    projectId: "proj-" + Date.now(),
+    projectId: newProjectId(Date.now()),
     projectName: "Proyecto sin título",
     dirty: false,
     points: [],             // Array<ol.Feature> (postes y aperturas)
@@ -4721,7 +4731,7 @@
       });
     });
 
-    state.projectId = data.id || ("proj-" + Date.now());
+    state.projectId = data.id || newProjectId(Date.now());
     state.projectName = data.nombre || "Proyecto importado";
     projNameInput.value = state.projectName;
     state.points = feats;
@@ -5170,7 +5180,7 @@
     loadProjectData({
       version: 6,
       formato: "CentralityLocal",
-      id: "proj-" + Date.now(),
+      id: newProjectId(Date.now()),
       nombre: "Proyecto sin título",
       updatedAt: Date.now(),
       multiSupervisorEnabled: false,
