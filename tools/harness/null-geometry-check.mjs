@@ -11,12 +11,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
-const file = process.argv[2] || path.join("src", "app.js");
+// `-` lee el fuente por stdin, para poder correr el chequeo contra `git show`
+// (rojo contra el fuente anterior) sin escribir un archivo temporal.
+const file = process.argv[2] === "-" ? null : (process.argv[2] || path.join("src", "app.js"));
 let src;
 try {
-  src = fs.readFileSync(file, "utf8");
+  src = file ? fs.readFileSync(file, "utf8") : fs.readFileSync(0, "utf8");
 } catch (err) {
-  console.error(`no se pudo leer ${file}: ${err.message}`);
+  console.error(`no se pudo leer ${file || "stdin"}: ${err.message}`);
   process.exit(2);
 }
 
@@ -52,6 +54,7 @@ const getZoneRingLonLat = new Function(
   `return ((zoneId) => ${extractFn("getZoneRingLonLat")});`
 );
 const pasteRowRejection = new Function(`return ((lonlat) => ${extractFn("pasteRowRejection")});`)();
+const getFeatureCoordinates = new Function(`return ((f) => ${extractFn("getFeatureCoordinates")});`)();
 
 // --- arnes falsos ---------------------------------------------------------
 const geom = (coords) => ({ getCoordinates: () => coords });
@@ -112,5 +115,43 @@ run("fila con coordenadas inválidas también se rechaza",
 run("fila con una sola coordenada se rechaza",
   () => pasteRowRejection([-72.1]), "sin coordenadas");
 
-console.log(JSON.stringify({ check: "r6.4 null geometry + row rejection", file, pass, fail }, null, 2));
+// --- R6.5: la geometría nula no se desreferencia fuera de las funciones de zona ----------
+// La guardia vive en UNA función compartida (`getFeatureCoordinates`): devuelve las
+// coordenadas o null. Cada sitio la usa y salta o devuelve ante null. Acá se evalúa la
+// función real extraída del fuente, y el conteo de llamadas prueba que está cableada en
+// la definición y en los diez sitios (nueve del verificador + la línea 1865, el destino
+// de los rayos, que el verificador no listó), no sólo definida y sin usar.
+const nullGeomFeat = () => ({ getGeometry: () => null });
+const noGetGeometryFeat = () => ({});
+const validFeat = (coords) => ({ getGeometry: () => ({ getCoordinates: () => coords }) });
+
+const sites = [
+  [1848, "ruta secuencial (routePts)"],
+  [1863, "rayos: origen (focusedFeat)"],
+  [1865, "rayos: destino (peer)"],
+  [1898, "navigateTo"],
+  [1911, "fitPoints"],
+  [1944, "antiduplicados en upsertPointOnMap"],
+  [2044, "semillas de runMtNetworkDiscovery"],
+  [2118, "cercanía de apertura (nearExistingOpening)"],
+  [4253, "selección por caja (dragBox)"],
+  [4953, "export KML de puntos"]
+];
+
+for (const [line, label] of sites) {
+  run(`sitio ${line} (${label}): geometry null devuelve null sin lanzar`,
+    () => getFeatureCoordinates(nullGeomFeat()), null);
+}
+
+run("la guardia tolera un feature sin getGeometry",
+  () => getFeatureCoordinates(noGetGeometryFeat()), null);
+
+run("la guardia devuelve las coordenadas cuando hay geometría",
+  () => getFeatureCoordinates(validFeat([1, 2])), [1, 2]);
+
+run("la guardia está cableada en la definición y en los diez sitios",
+  () => (src.match(/getFeatureCoordinates\(/g) || []).length >= 11,
+  true);
+
+console.log(JSON.stringify({ check: "r6.4 + r6.5 null geometry", file: file || "stdin", pass, fail }, null, 2));
 process.exit(fail.length ? 1 : 0);

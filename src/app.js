@@ -276,6 +276,14 @@
     return all;
   };
 
+  // R6.5 — Guardia única de geometría nula: devuelve las coordenadas o null. Ningún
+  // llamador desreferencia `getGeometry().getCoordinates()` por su cuenta: los sitios
+  // pasan por acá y saltan ante null en vez de lanzar.
+  function getFeatureCoordinates(f) {
+    const geometry = f && typeof f.getGeometry === "function" ? f.getGeometry() : null;
+    return geometry ? geometry.getCoordinates() : null;
+  }
+
   const getLinkedOpeningsForPoste = (f) => {
     if (!f || f.get("tipo") === "APERTURA") return [];
     const directIds = new Set(Array.isArray(f.get("aperturasIds")) ? f.get("aperturasIds").map(String) : []);
@@ -1844,8 +1852,11 @@
         .filter(f => (f.get("tipo") || "PUNTO") === "PUNTO")
         .slice()
         .sort((a, b) => Number(a.get("numero")) - Number(b.get("numero")));
-      if (routePts.length >= 2) {
-        const coords = routePts.map(f => f.getGeometry().getCoordinates().slice(0, 2));
+      const coords = routePts
+        .map(f => getFeatureCoordinates(f))
+        .filter(c => c)
+        .map(c => c.slice(0, 2));
+      if (coords.length >= 2) {
         const rf = new ol.Feature({ geometry: new ol.geom.LineString(coords) });
         rf.setStyle(new ol.style.Style({
           stroke: new ol.style.Stroke({ color: "#1D4ED8", width: 2.5, lineDash: [8, 6] })
@@ -1860,20 +1871,26 @@
 
     // 4. Rayos entre poste enfocado y sus aperturas vinculadas
     if (state.showLinks && focusedFeat && linkedPeers.length > 0 && ol.geom?.LineString) {
-      const origin = focusedFeat.getGeometry().getCoordinates().slice(0, 2);
-      const linkFeats = linkedPeers.map(peer => {
-        const dest = peer.getGeometry().getCoordinates().slice(0, 2);
-        const lf = new ol.Feature({ geometry: new ol.geom.LineString([origin, dest]) });
-        lf.setStyle(new ol.style.Style({
-          stroke: new ol.style.Stroke({ color: OPENING_COLOR, width: 2.2, lineDash: [4, 4] })
-        }));
-        return lf;
-      });
-      linkLayer = new ol.layer.Vector({
-        source: new ol.source.Vector({ features: linkFeats }),
-        zIndex: 99999
-      });
-      map.addLayer(linkLayer);
+      const origin = getFeatureCoordinates(focusedFeat);
+      const linkFeats = origin
+        ? linkedPeers
+            .map(peer => getFeatureCoordinates(peer))
+            .filter(c => c)
+            .map(c => {
+              const lf = new ol.Feature({ geometry: new ol.geom.LineString([origin.slice(0, 2), c.slice(0, 2)]) });
+              lf.setStyle(new ol.style.Style({
+                stroke: new ol.style.Stroke({ color: OPENING_COLOR, width: 2.2, lineDash: [4, 4] })
+              }));
+              return lf;
+            })
+        : [];
+      if (linkFeats.length) {
+        linkLayer = new ol.layer.Vector({
+          source: new ol.source.Vector({ features: linkFeats }),
+          zIndex: 99999
+        });
+        map.addLayer(linkLayer);
+      }
     }
 
     if (vectorLayer) vectorLayer.changed();
@@ -1895,7 +1912,8 @@
     state.focused = index;
     const view = map.getView();
     const zoom = Math.max(Number.isFinite(view.getZoom()) ? view.getZoom() : 0, 17.5);
-    const xy = f.getGeometry().getCoordinates();
+    const xy = getFeatureCoordinates(f);
+    if (!xy) return;
     const res = view.getResolutionForZoom?.(zoom);
     const drawerRightOffset = state.drawerOpen && !state.collapsed ? 188 : 0;
     const center = Number.isFinite(res) && drawerRightOffset
@@ -1908,7 +1926,7 @@
   }
 
   function fitPoints(indices) {
-    const coords = indices.map(i => state.points[i]?.getGeometry().getCoordinates()).filter(Boolean);
+    const coords = indices.map(i => getFeatureCoordinates(state.points[i])).filter(Boolean);
     if (!coords.length) return;
     if (coords.length === 1) { navigateTo(indices[0]); return; }
     const xs = coords.map(c => c[0]), ys = coords.map(c => c[1]);
@@ -1940,9 +1958,12 @@
       if (cleanCode && cleanCode !== "SIN CÓDIGO" && (fc === cleanCode || (ft && ft === cleanCode) || (fs && fs === cleanCode))) return true;
       if (cleanSsee && (fc === cleanSsee || (fs && fs === cleanSsee))) return true;
       if (cleanTer && (fc === cleanTer || (ft && ft === cleanTer))) return true;
-      if (hasCoords && f.getGeometry()) {
-        const fll = ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj);
-        if (Number.isFinite(fll[0]) && Number.isFinite(fll[1]) && haversineMeters(fll, lonlat) <= 5) return true;
+      if (hasCoords) {
+        const fcoords = getFeatureCoordinates(f);
+        if (fcoords) {
+          const fll = ol.proj.toLonLat(fcoords, proj);
+          if (Number.isFinite(fll[0]) && Number.isFinite(fll[1]) && haversineMeters(fll, lonlat) <= 5) return true;
+        }
       }
       return false;
     });
@@ -2041,7 +2062,9 @@
     const queue = [];
     for (const f of seedFeats) {
       const c = getPointCode(f).toUpperCase();
-      let ll = ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj);
+      const coords = getFeatureCoordinates(f);
+      if (!coords) continue;
+      let ll = ol.proj.toLonLat(coords, proj);
       if (!findNearNode(ll, 4)) {
         const nodeId = `N_${ll[0].toFixed(5)}_${ll[1].toFixed(5)}`;
         visitedNodes.push({ id: nodeId, lonlat: ll, code: c });
@@ -2115,7 +2138,9 @@
           if (f.get("tipo") !== "APERTURA") return false;
           const fc = getPointCode(f).toUpperCase();
           if (fc === nodeCode || (rawDevCode && fc === rawDevCode)) return true;
-          const fll = ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj);
+          const fcoords = getFeatureCoordinates(f);
+          if (!fcoords) return false;
+          const fll = ol.proj.toLonLat(fcoords, proj);
           return haversineMeters(fll, cur.lonlat) <= 12;
         });
         if (nearExistingOpening) {
@@ -4249,8 +4274,9 @@
         const visible = new Set(getFilteredPoints());
         let added = 0;
         state.points.forEach((f, idx) => {
-          if (!visible.has(f) || !f.getGeometry()) return;
-          const xy = f.getGeometry().getCoordinates();
+          if (!visible.has(f)) return;
+          const xy = getFeatureCoordinates(f);
+          if (!xy) return;
           if (xy[0] >= extent[0] && xy[0] <= extent[2] && xy[1] >= extent[1] && xy[1] <= extent[3]) {
             state.selected.add(idx);
             added++;
@@ -4950,7 +4976,9 @@
     let ptPlacemarks = "";
     let rematePlacemarks = "";
     for (const f of state.points) {
-      const [lon, lat] = ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj);
+      const coords = getFeatureCoordinates(f);
+      if (!coords) continue;
+      const [lon, lat] = ol.proj.toLonLat(coords, proj);
       const code = getPointCode(f);
       const rol = f.get("rolPT") ? `${f.get("rolPT")} · ` : "";
       const desc = `${f.get("tipoEquipo") || ""} ${f.get("sseeCode") || ""} ${f.get("accionPT") || ""}`.trim();
