@@ -32,7 +32,9 @@ const SUITES = [
   { name: "autosave", cmd: ["tools/harness/autosave-check.mjs"] },
   { name: "backup filename", cmd: ["tools/harness/backup-filename-check.mjs"] },
   { name: "drain owner", cmd: ["tools/harness/drain-owner-check.mjs"] },
-  { name: "null geometry", cmd: ["tools/harness/null-geometry-check.mjs"] }
+  { name: "null geometry", cmd: ["tools/harness/null-geometry-check.mjs"] },
+  { name: "tracked data", cmd: ["tools/harness/tracked-data-check.mjs"] },
+  { name: "project id", cmd: ["tools/harness/project-id-check.mjs"] }
 ];
 
 const run = (label, argv) => {

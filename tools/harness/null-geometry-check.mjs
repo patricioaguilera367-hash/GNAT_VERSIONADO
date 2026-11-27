@@ -104,7 +104,7 @@ run("un feature sin geometría entre válidos se ignora sin lanzar",
 
 // La fila pegada sin coordenadas se rechaza con mensaje (R6.4, segunda cláusula).
 run("fila con coordenadas no se rechaza",
-  () => pasteRowRejection([-72.1, -38.7]), null);
+  () => pasteRowRejection([-62.1, -33.7]), null);
 
 run("fila sin coordenadas se rechaza con un mensaje",
   () => pasteRowRejection(null), "sin coordenadas");
@@ -113,7 +113,7 @@ run("fila con coordenadas inválidas también se rechaza",
   () => pasteRowRejection([NaN, NaN]), "sin coordenadas");
 
 run("fila con una sola coordenada se rechaza",
-  () => pasteRowRejection([-72.1]), "sin coordenadas");
+  () => pasteRowRejection([-62.1]), "sin coordenadas");
 
 // --- R6.5: la geometría nula no se desreferencia fuera de las funciones de zona ----------
 // La guardia vive en UNA función compartida (`getFeatureCoordinates`): devuelve las

@@ -90,16 +90,16 @@ if (pickSrc) {
     `return function pickCoordCandidate(candidates, enteredLL, meters) {${pickSrc[1]}\n  }`
   )();
   const meters = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) * 111000;
-  const pole = { label: 'poste', hit: { code: 'F130408', lonlat: [-70.5, -33.5] } };
-  const ssee = { label: 'S/E', hit: { code: 'F12810', lonlat: [-70.51, -33.5] } }; // ~1.110 m del poste
+  const pole = { label: 'poste', hit: { code: 'F130408', lonlat: [-60.5, -28.5] } };
+  const ssee = { label: 'S/E', hit: { code: 'F12810', lonlat: [-60.51, -28.5] } }; // ~1.110 m del poste
 
-  const atPole = pickCoordCandidate([pole, ssee], [-70.5, -33.5], meters);
+  const atPole = pickCoordCandidate([pole, ssee], [-60.5, -28.5], meters);
   check(
     'S15: con la coordenada del poste gana el poste y se descarta la S/E',
     atPole?.label === 'poste',
     `eligió ${atPole?.label}`
   );
-  const atSsee = pickCoordCandidate([pole, ssee], [-70.51, -33.5], meters);
+  const atSsee = pickCoordCandidate([pole, ssee], [-60.51, -28.5], meters);
   check(
     'S15: con la coordenada de la S/E gana la S/E (antes se descartaba siempre)',
     atSsee?.label === 'S/E',

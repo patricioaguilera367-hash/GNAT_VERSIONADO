@@ -474,7 +474,7 @@ assert.equal(salvageSection.parsed.estadoOperativo, "normalmente cerrado (NC)");
 assert.deepEqual(plain(salvageSection.parsed.neighborIds), [9446884, 9446885]);
 
 // --- probeAt: inventory a bare coordinate, e.g. the middle of a span -------
-const atCase = await probe.probeAt({ lon: -72.1, lat: -38.7 }, "mid-span");
+const atCase = await probe.probeAt({ lon: -62.1, lat: -33.7 }, "mid-span");
 assert.equal(atCase.summary.pointFound, true);
 assert.equal(atCase.summary.spansFound, 2, "the sample point must expose its spans");
 assert.equal(atCase.summary.lineStringsReturned, 2);
@@ -540,7 +540,7 @@ const RING_OBJECTS = [
   { id: 21244828, display: "Trintre - Colonia Miraflores", type: "Alambre Cu Duro Des 6 AWG 1-fas MT", description: "" },
 ];
 stubState.pointObjects = RING_OBJECTS;
-const ringCase = await probe.probeAround({ lon: -72.853, lat: -37.8865 });
+const ringCase = await probe.probeAround({ lon: -62.853, lat: -32.8865 });
 
 assert.equal(ringCase.samples, 6, "the narrow radius runs first, six bearings");
 assert.equal(ringCase.requests, 6, "the ring must stop widening once it found a conductor");
