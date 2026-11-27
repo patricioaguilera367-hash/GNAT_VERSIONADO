@@ -593,8 +593,8 @@
     }, 450);
   }
 
-  function backupFileName(project) {
-    const safe = String((project && project.id) || "").replace(/[^a-zA-Z0-9._-]+/g, "_") || "proyecto";
+  function backupFileName(id) {
+    const safe = String(id || "").replace(/[^a-zA-Z0-9._-]+/g, "_") || "proyecto";
     return safe + ".json";
   }
 
@@ -605,7 +605,7 @@
       state.backupDirPerm = perm;
       if (perm !== "granted") return false;
       const fh = await state.backupDirHandle.getFileHandle(
-        backupFileName({ id: state.projectId, name: state.projectName }),
+        backupFileName(state.projectId),
         { create: true }
       );
       const writable = await fh.createWritable();
@@ -1256,7 +1256,7 @@
     saveBadge.classList.toggle("dirty", state.dirty);
     // Que se vea DONDE guarda, no solo que guardo.
     const destino = state.backupDirHandle
-      ? `carpeta "${state.backupDirHandle.name}" (${state.projectName}.json) y en este navegador`
+      ? `carpeta "${state.backupDirHandle.name}" (${backupFileName(state.projectId)}) y en este navegador`
       : "solo en este navegador (IndexedDB); no se escribe ningun archivo en disco";
     saveBadge.title = `Autoguardado: ${destino}. Clic para guardar ahora.`;
   }
@@ -5495,15 +5495,7 @@
     const bCancel = el("button", "", "×", btns);
     bCancel.title = "Cancelar sincronización";
     bCancel.onclick = () => {
-      // El botón de cancelar NO libera `running`: lo libera la corrida que lo tomó,
-      // al terminar. Si lo soltara acá, reencolar mientras la corrida anterior sigue
-      // esperando su await abriría un segundo drain (R6.3).
-      q.cancelled = true;
-      q.paused = false;
-      for (const f of q.items) {
-        if (f.get("syncStatus") === "loading") f.set("syncStatus", "cancelled");
-      }
-      q.items = [];
+      cancelDrain(q);
       renderSyncQueueBar();
       renderTable();
     };
@@ -5699,11 +5691,33 @@
     return Boolean(q) && !q.running && !q.paused;
   }
 
-  async function drainGnatSyncQueue() {
-    const q = state.syncQueue;
-    if (!canStartDrain(q)) return;
+  function claimDrain(q) {
+    if (!canStartDrain(q)) return false;
     q.running = true;
     q.cancelled = false;
+    return true;
+  }
+
+  function cancelDrain(q) {
+    // Pide parar y limpia la cola, pero NO suelta `running`: lo suelta la corrida que
+    // lo tomó, al terminar (R6.3). Si lo soltara acá, reencolar mientras la corrida
+    // anterior sigue esperando su await abriría un segundo drain.
+    q.cancelled = true;
+    q.paused = false;
+    for (const f of q.items) {
+      if (f.get("syncStatus") === "loading") f.set("syncStatus", "cancelled");
+    }
+    q.items = [];
+  }
+
+  function releaseDrain(q) {
+    q.running = false;
+    return !q.paused && q.items.length > 0;
+  }
+
+  async function drainGnatSyncQueue() {
+    const q = state.syncQueue;
+    if (!claimDrain(q)) return;
     renderSyncQueueBar();
 
     const touchedZones = new Set();
@@ -5741,15 +5755,14 @@
       }
     }
 
-    q.running = false;
-    if (q.items.length === 0) {
-      q.paused = false;
-      rebuildOverlayLayers();
-      markDirty();
-    } else if (!q.paused) {
+    if (releaseDrain(q)) {
       // Quedan items encolados (p. ej. reencolados tras cancelar): el único owner
       // arranca la corrida siguiente, sin depender de quién encoló.
       drainGnatSyncQueue();
+    } else if (q.items.length === 0) {
+      q.paused = false;
+      rebuildOverlayLayers();
+      markDirty();
     }
     renderSyncQueueBar();
   }
@@ -5774,6 +5787,11 @@
       renderSyncQueueBar();
       renderTable();
     }
+  }
+
+  function pasteRowRejection(lonlat) {
+    const hasCoords = Array.isArray(lonlat) && lonlat.length === 2 && Number.isFinite(lonlat[0]) && Number.isFinite(lonlat[1]);
+    return hasCoords ? null : "sin coordenadas";
   }
 
   function openPasteCodesModal() {
@@ -5969,7 +5987,7 @@
           lonlat = extractLatLonFromLine(row.join(" "));
         }
 
-        if (!lonlat) {
+        if (pasteRowRejection(lonlat)) {
           rejectedNoCoords++;
           continue;
         }

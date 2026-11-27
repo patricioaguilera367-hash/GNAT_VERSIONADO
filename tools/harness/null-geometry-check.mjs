@@ -1,9 +1,9 @@
-// R6.4 — Geometría nula. `getZoneRingLonLat` no puede desreferenciar un feature sin
-// geometría: un feature con `geometry: null` se saltea y, si no quedan al menos 3
-// puntos, la zona devuelve vacío en vez de lanzar.
+// R6.4 — Geometría nula. Dos reglas: (1) `getZoneRingLonLat` no desreferencia un
+// feature sin geometría: se saltea y, si no quedan 3 puntos, devuelve vacío en vez de
+// lanzar; (2) una fila pegada sin coordenadas se rechaza con un mensaje.
 //
-// El chequeo extrae `getZoneRingLonLat` del fuente real y lo evalúa con features falsos;
-// no reimplementa la lógica.
+// El chequeo extrae `getZoneRingLonLat` y `pasteRowRejection` del fuente real y los
+// evalúa con entradas falsas; no reimplementa la lógica.
 //
 //   node tools/harness/null-geometry-check.mjs [src/app.js]
 //
@@ -20,7 +20,6 @@ try {
   process.exit(2);
 }
 
-// Corta desde `start` balanceando `open`/`close`; devuelve el texto completo inclusive.
 function sliceBalanced(source, start, open, close) {
   let depth = 0;
   for (let i = start; i < source.length; i++) {
@@ -34,20 +33,25 @@ function sliceBalanced(source, start, open, close) {
   return null;
 }
 
-const anchor = src.indexOf("function getZoneRingLonLat(");
-if (anchor < 0) {
-  console.error("ROJO: no se encontró `function getZoneRingLonLat(` en el fuente.");
-  process.exit(1);
+function extractFn(name) {
+  const anchor = src.indexOf(`function ${name}(`);
+  if (anchor < 0) {
+    console.error(`ROJO: no se encontró \`function ${name}(\` en el fuente.`);
+    process.exit(1);
+  }
+  const body = sliceBalanced(src, src.indexOf("{", anchor), "{", "}");
+  if (!body) {
+    console.error(`ROJO: el cuerpo de ${name} no está balanceado.`);
+    process.exit(1);
+  }
+  return body;
 }
-const body = sliceBalanced(src, src.indexOf("{", anchor), "{", "}");
-if (!body) {
-  console.error("ROJO: el cuerpo de getZoneRingLonLat no está balanceado.");
-  process.exit(1);
-}
+
 const getZoneRingLonLat = new Function(
   "state", "map", "ol", "getPointZoneIds", "convexHullLonLat",
-  `return ((zoneId) => ${body});`
+  `return ((zoneId) => ${extractFn("getZoneRingLonLat")});`
 );
+const pasteRowRejection = new Function(`return ((lonlat) => ${extractFn("pasteRowRejection")});`)();
 
 // --- arnes falsos ---------------------------------------------------------
 const geom = (coords) => ({ getCoordinates: () => coords });
@@ -95,5 +99,18 @@ run("un feature sin geometría entre válidos se ignora sin lanzar",
   ])),
   [[1, 2], [3, 4], [5, 6]]);
 
-console.log(JSON.stringify({ check: "r6.4 null geometry", file, pass, fail }, null, 2));
+// La fila pegada sin coordenadas se rechaza con mensaje (R6.4, segunda cláusula).
+run("fila con coordenadas no se rechaza",
+  () => pasteRowRejection([-72.1, -38.7]), null);
+
+run("fila sin coordenadas se rechaza con un mensaje",
+  () => pasteRowRejection(null), "sin coordenadas");
+
+run("fila con coordenadas inválidas también se rechaza",
+  () => pasteRowRejection([NaN, NaN]), "sin coordenadas");
+
+run("fila con una sola coordenada se rechaza",
+  () => pasteRowRejection([-72.1]), "sin coordenadas");
+
+console.log(JSON.stringify({ check: "r6.4 null geometry + row rejection", file, pass, fail }, null, 2));
 process.exit(fail.length ? 1 : 0);

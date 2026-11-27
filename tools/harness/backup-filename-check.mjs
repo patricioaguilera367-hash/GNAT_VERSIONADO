@@ -1,9 +1,9 @@
-// R6.2 — Backup homónimo. El nombre del archivo de backup tiene que derivar de un
-// identificador estable del proyecto, no de su nombre, para que dos proyectos con el
-// mismo nombre no pisen el mismo archivo.
+// R6.2 — Backup homónimo. El nombre del archivo de backup deriva de un identificador
+// estable del proyecto (su id), no de su nombre, para que dos proyectos con el mismo
+// nombre no pisen el mismo archivo.
 //
-// El chequeo extrae `backupFileName` del fuente real y lo evalúa con dos proyectos
-// de igual nombre; no reimplementa la lógica.
+// El chequeo extrae `backupFileName` del fuente real y lo evalúa con ids distintos;
+// no reimplementa la lógica.
 //
 //   node tools/harness/backup-filename-check.mjs [src/app.js]
 //
@@ -43,7 +43,7 @@ if (!body) {
   console.error("ROJO: el cuerpo de backupFileName no está balanceado.");
   process.exit(1);
 }
-const backupFileName = new Function(`return ((project) => ${body});`)();
+const backupFileName = new Function(`return ((id) => ${body});`)();
 
 const pass = [];
 const fail = [];
@@ -66,20 +66,24 @@ const notEq = (name, fn, avoid) => {
   (got !== avoid ? pass : fail).push(`${name} → se esperaba distinto de ${JSON.stringify(avoid)}, obtenido ${JSON.stringify(got)}`);
 };
 
-run("un proyecto sin id cae al nombre por defecto",
-  () => backupFileName({ id: "", name: "Igual" }),
+run("id vacío cae al nombre por defecto",
+  () => backupFileName(""),
   "proyecto.json");
 
-notEq("dos proyectos homónimos no comparten archivo",
-  () => backupFileName({ id: "A", name: "Igual" }),
-  backupFileName({ id: "B", name: "Igual" }));
+notEq("dos proyectos homónimos (mismo nombre, distinto id) no comparten archivo",
+  () => backupFileName("proj-A"),
+  backupFileName("proj-B"));
 
-run("el mismo id da el mismo archivo aunque cambie el nombre",
-  () => backupFileName({ id: "estable-1", name: "Uno" }) === backupFileName({ id: "estable-1", name: "Otro" }),
+run("el mismo id produce el mismo archivo de forma estable",
+  () => {
+    const a = backupFileName("estable-1");
+    const b = backupFileName("estable-1");
+    return a === b;
+  },
   true);
 
 run("el id se normaliza con el mismo criterio de nombre seguro",
-  () => backupFileName({ id: "proj 1/2", name: "x" }),
+  () => backupFileName("proj 1/2"),
   "proj_1_2.json");
 
 console.log(JSON.stringify({ check: "r6.2 backup filename", file, pass, fail }, null, 2));
