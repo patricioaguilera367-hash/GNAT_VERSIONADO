@@ -80,6 +80,14 @@
   } = CAT;
   const iconHtml = (name, size = 14) => ICONS.svg(name, size);
   const setBtn = (btn, iconName, label = "", size = 14, chev = false) => ICONS.setIconBtn(doc, btn, iconName, label, size, chev);
+  // R7 (ARCH-03) — el ancho del cajón (panel) tiene un solo dueño: se declara en
+  // src/styles.js y se expone como window.__PANEL_WIDTH. Acá sólo se deriva; el CSS
+  // del cajón y estos offsets ya no pueden quedar desincronizados.
+  const PANEL_WIDTH = window.__PANEL_WIDTH;
+  const PANEL_RIGHT_GAP = 10;                                        // .drawer `right`
+  const PANEL_FOOTPRINT = PANEL_WIDTH + PANEL_RIGHT_GAP;             // cajón + separación
+  const PANEL_CENTER_OFFSET = PANEL_WIDTH / 2 + PANEL_RIGHT_GAP + 4; // centrado del punto
+  const PANEL_FIT_RIGHT_PAD = PANEL_FOOTPRINT + 37;                  // aire para el encuadre
   // =========================================================================
   // 1. CONSTANTES (IMPORTADAS DESDE src/catalogs.js)
   // =========================================================================
@@ -1350,7 +1358,7 @@
     drawer.style.right = `${rightGap}px`;
     drawer.style.bottom = `${Math.max(12, Math.round(w.innerHeight - rect.bottom) + 12)}px`;
 
-    const drawerW = (state.drawerOpen && !state.collapsed) ? 358 : 0;
+    const drawerW = (state.drawerOpen && !state.collapsed) ? PANEL_FOOTPRINT : 0;
     const freeLeft = rect.left + pad;
     const freeRight = Math.max(freeLeft + 260, rect.right - drawerW - pad);
     const centerX = Math.round((freeLeft + freeRight) / 2);
@@ -1925,7 +1933,7 @@
     const xy = getFeatureCoordinates(f);
     if (!xy) return;
     const res = view.getResolutionForZoom?.(zoom);
-    const drawerRightOffset = state.drawerOpen && !state.collapsed ? 188 : 0;
+    const drawerRightOffset = state.drawerOpen && !state.collapsed ? PANEL_CENTER_OFFSET : 0;
     const center = Number.isFinite(res) && drawerRightOffset
       ? [xy[0] + drawerRightOffset * res, xy[1]]
       : xy;
@@ -1940,7 +1948,7 @@
     if (!coords.length) return;
     if (coords.length === 1) { navigateTo(indices[0]); return; }
     const xs = coords.map(c => c[0]), ys = coords.map(c => c[1]);
-    const padRight = state.drawerOpen && !state.collapsed ? 395 : 40;
+    const padRight = state.drawerOpen && !state.collapsed ? PANEL_FIT_RIGHT_PAD : 40;
     map.getView().fit([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], {
       size: map.getSize(),
       padding: [70, padRight, 70, 40],

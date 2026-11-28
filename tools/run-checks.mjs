@@ -34,7 +34,8 @@ const SUITES = [
   { name: "drain owner", cmd: ["tools/harness/drain-owner-check.mjs"] },
   { name: "null geometry", cmd: ["tools/harness/null-geometry-check.mjs"] },
   { name: "tracked data", cmd: ["tools/harness/tracked-data-check.mjs"] },
-  { name: "project id", cmd: ["tools/harness/project-id-check.mjs"] }
+  { name: "project id", cmd: ["tools/harness/project-id-check.mjs"] },
+  { name: "owner", cmd: ["tools/harness/owner-check.mjs"] }
 ];
 
 const run = (label, argv) => {
