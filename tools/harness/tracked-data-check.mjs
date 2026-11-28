@@ -78,7 +78,16 @@ function gatherFiles(target) {
     console.error(`no se pudo listar los archivos trackeados: ${err.message}`);
     process.exit(2);
   }
-  const files = out.trim().split("\n").filter(Boolean).map((rel) => ({ rel, abs: path.join(root, rel) }));
+  // El escáner no se escanea a sí mismo: su comentario de cabecera tiene que poder citar
+  // los valores que detecta (`-72.09` y compañía), y si se mirara a sí mismo se marcaría
+  // como violación y quedaría rojo para siempre. La exclusión es este único archivo.
+  const SELF = path.join("tools", "harness", "tracked-data-check.mjs");
+  const files = out
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .filter((rel) => rel !== SELF && rel !== SELF.split(path.sep).join("/"))
+    .map((rel) => ({ rel, abs: path.join(root, rel) }));
   return { root, files };
 }
 
