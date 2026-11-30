@@ -1,0 +1,141 @@
+(() => {
+  "use strict";
+
+  // R8 — Núcleo de tabla y color. Las funciones que ya tienen cobertura en el arnés
+  // (`color-by-check` y `table-align-check`) viven acá, fuera del IIFE de app.js.
+  // Es un script clásico (sin import/export): expone una fábrica en window.__C_TABLE_CORE,
+  // igual que src/catalogs.js expone window.__C_CATALOGS. app.js la invoca con el estado
+  // y los helpers que antes cerraban sobre su IIFE, y recibe las funciones listas.
+  const createTableCore = (env) => {
+    const {
+      state,
+      isHex,
+      getPointCode,
+      UNASSIGNED_ZONE_COLOR,
+      OPENING_COLOR,
+      EMPTY_FILTER_KEY,
+      LEGACY_COLOR_TO_SUP,
+      HIGH_CONTRAST_PALETTE,
+      DEFAULT_SUPERVISORS,
+      foldText
+    } = env;
+
+    const getPointZoneIds = (f) => {
+      const explicit = Array.isArray(f.get("bloques")) ? f.get("bloques") : [];
+      const primary = String(f.get("bloqueId") || "").trim();
+      const all = [...new Set([primary, ...explicit].filter(Boolean))];
+      if (f.get("tipo") === "APERTURA") {
+        const apId = String(f.get("id"));
+        const derived = state.points
+          .filter(p => p.get("tipo") !== "APERTURA" && p.get("bloqueId") && (p.get("aperturasIds") || []).includes(apId))
+          .map(p => String(p.get("bloqueId")));
+        return [...new Set([...all, ...derived].filter(Boolean))];
+      }
+      return all;
+    };
+
+    const getSupId = (f) => {
+      const raw = String(f.get("supervisorId") || f.get("bloque") || "default").trim();
+      if (state.supervisors.has(raw)) return raw;
+      if (LEGACY_COLOR_TO_SUP[raw]) return LEGACY_COLOR_TO_SUP[raw];
+      for (const s of state.supervisors.values()) {
+        if (s.initials.toUpperCase() === raw.toUpperCase() || s.name.toLowerCase() === raw.toLowerCase()) {
+          return s.id;
+        }
+      }
+      return "default";
+    };
+
+    // S25: el resumen del punto en una línea. Lo usan la nube del renglón y la columna de
+    // código en vista compacta: es el mismo texto, definido una sola vez.
+    const compactSummary = (f) => {
+      const zs = getPointZoneIds(f);
+      const supObj = state.supervisors.get(getSupId(f)) || {};
+      const stObj = state.statuses.get(f.get("estadoEjec") || "pendiente");
+      return [
+        f.get("sseeCode") ? `SSEE ${f.get("sseeCode")}` : "",
+        zs.length ? zs.join(" · ") : "",
+        supObj.initials || "",
+        stObj ? stObj.name : ""
+      ].filter(Boolean).join("  ·  ");
+    };
+
+    const getPointColor = (f) => {
+      const custom = f.get("colorPersonalizado");
+      // S31: el modo elegido es EL canal de color y manda sobre todo, incluido el color
+      // personalizado. «Propio» existe para ver esa marca manual; fuera de ese modo,
+      // elegir «Supervisor» tiene que dar supervisor. Antes el color propio se
+      // superponía a los cuatro modos: un punto pintado a mano alguna vez nunca volvía
+      // a su canal, y Alt+1..4 no lo alcanzaba.
+      if (state.colorBy === "propio") return isHex(custom) ? custom : UNASSIGNED_ZONE_COLOR;
+      // Una apertura es un equipo, no un punto de zona: su color lo dice el tipo, y su
+      // forma ya la distingue en el mapa.
+      if (f.get("tipo") === "APERTURA") return OPENING_COLOR;
+      if (state.colorBy === "estado") {
+        const st = state.statuses.get(f.get("estadoEjec") || "pendiente");
+        return st && isHex(st.color) ? st.color : UNASSIGNED_ZONE_COLOR;
+      }
+      if (state.colorBy === "supervisor") {
+        const sup = state.supervisors.get(getSupId(f));
+        return sup && isHex(sup.color) ? sup.color : UNASSIGNED_ZONE_COLOR;
+      }
+      const zids = getPointZoneIds(f);
+      // Prioridad visual: F (Faena) > T (Trabajo) > D (Desconectada) > otras zonas
+      const priority = ["F", "T", "D"];
+      for (const pid of priority) {
+        if (zids.includes(pid) && state.zones.has(pid)) return state.zones.get(pid).color;
+      }
+      if (zids.length && state.zones.has(zids[0])) {
+        return state.zones.get(zids[0]).color || HIGH_CONTRAST_PALETTE[0];
+      }
+      return UNASSIGNED_ZONE_COLOR;
+    };
+
+    // S22: el valor que una fila muestra para una columna vive en un solo lugar. La celda
+    // y el filtro de columna leen de acá, así el filtro jamás puede discrepar de lo que la
+    // celda enseña. Devuelve una lista porque una columna como Zona puede traer varios.
+    const columnValues = (f, colId) => {
+      switch (colId) {
+        case "numero": return [String(f.get("rolPT") || f.get("numero") || "")];
+        case "codigo": return [getPointCode(f)];
+        case "zona": return getPointZoneIds(f);
+        case "sup": {
+          const s = state.supervisors.get(getSupId(f)) || DEFAULT_SUPERVISORS[0];
+          return [String(s.initials || "")];
+        }
+        case "estado": {
+          const s = state.statuses.get(f.get("estadoEjec") || "pendiente");
+          return [s ? s.name : ""];
+        }
+        case "equipo": return [String(f.get("gnatMeta")?.deviceDisplay || "")];
+        case "dist": {
+          const dm = f.get("gnatMeta")?.distMeters;
+          return [Number.isFinite(dm) ? `${Math.round(dm)} m` : ""];
+        }
+        case "coci": return [String(f.get("gnatMeta")?.coci3f || "")];
+        default: return [];
+      }
+    };
+
+    // S22: un solo predicado decide si una fila pasa los filtros de columna. Los valores
+    // se comparan plegados (sin tildes ni mayúsculas), igual que el buscador.
+    function matchesColumnFilters(f) {
+      for (const [colId, filter] of state.columnFilters) {
+        if (!filter) continue; // null = sin filtro en esta columna
+        const vals = columnValues(f, colId).map((v) => foldText(String(v)));
+        const nonEmpty = vals.filter((v) => v !== "");
+        if (nonEmpty.length === 0) {
+          // Sin valor: sólo pasa si el usuario marcó "(Vacías)".
+          if (!filter.has(EMPTY_FILTER_KEY)) return false;
+          continue;
+        }
+        if (!nonEmpty.some((v) => filter.has(v))) return false;
+      }
+      return true;
+    }
+
+    return { getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters };
+  };
+
+  window.__C_TABLE_CORE = { createTableCore };
+})();

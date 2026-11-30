@@ -3,8 +3,9 @@
 // «Supervisor» tiene que dar supervisor y «Zona» tiene que dar zona.
 // Remate e intermedio conservan su tono propio sólo en «Zona», donde no son una zona.
 //
-// El chequeo es de comportamiento: extrae `getPointColor` y la expresión de color del
-// estilo real del mapa, y las evalúa con features y catálogos falsos.
+// El chequeo es de comportamiento: extrae `getPointColor` (que vive en src/table-core.js)
+// y la expresión de color del estilo real del mapa (que sigue en src/app.js), y las evalúa
+// con features y catálogos falsos.
 // Correr contra una versión anterior tiene que dar ROJO.
 //
 //   node tools/harness/color-by-check.mjs build-versions/centrality_v13.6.0
@@ -19,11 +20,19 @@ if (!dir) {
   process.exit(2);
 }
 const file = path.join(dir, "src", "app.js");
+const coreFile = path.join(dir, "src", "table-core.js");
 let src;
+let coreSrc;
 try {
   src = fs.readFileSync(file, "utf8");
 } catch (err) {
   console.error(`no se pudo leer ${file}: ${err.message}`);
+  process.exit(2);
+}
+try {
+  coreSrc = fs.readFileSync(coreFile, "utf8");
+} catch (err) {
+  console.error(`no se pudo leer ${coreFile}: ${err.message}`);
   process.exit(2);
 }
 
@@ -56,12 +65,12 @@ function sliceExpr(source, start) {
 }
 
 // --- getPointColor ---------------------------------------------------------
-const gpAnchor = src.indexOf("const getPointColor = (f) => {");
+const gpAnchor = coreSrc.indexOf("const getPointColor = (f) => {");
 if (gpAnchor < 0) {
   console.error("ROJO: no se encontró `const getPointColor = (f) => {`.");
   process.exit(1);
 }
-const gpBody = sliceBalanced(src, src.indexOf("{", gpAnchor), "{", "}");
+const gpBody = sliceBalanced(coreSrc, coreSrc.indexOf("{", gpAnchor), "{", "}");
 if (!gpBody) {
   console.error("ROJO: el cuerpo de getPointColor no está balanceado.");
   process.exit(1);

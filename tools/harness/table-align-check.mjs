@@ -28,6 +28,12 @@ if (!buildDir) {
 
 const appSrc = fs.readFileSync(path.join(buildDir, 'src', 'app.js'), 'utf8');
 const stylesSrc = fs.readFileSync(path.join(buildDir, 'src', 'styles.js'), 'utf8');
+let tableCoreSrc = '';
+try {
+  tableCoreSrc = fs.readFileSync(path.join(buildDir, 'src', 'table-core.js'), 'utf8');
+} catch {
+  // Versiones anteriores no tienen el módulo: los chequeos que dependen de él fallan abajo.
+}
 
 const fails = [];
 const ok = [];
@@ -302,7 +308,7 @@ check(
 // 2h. Autofiltro por columna tipo Excel (S22).
 check(
   'S22: hay un solo predicado de filtros de columna',
-  (appSrc.match(/function matchesColumnFilters/g) || []).length === 1,
+  (tableCoreSrc.match(/function matchesColumnFilters/g) || []).length === 1,
   'no hay un único predicado de filtros de columna'
 );
 check(
@@ -418,7 +424,7 @@ check(
 check(
   'S25: la nube del renglón conserva lo que salió de las columnas',
   /if \(state\.compactTable\) tr\.title = compactSummary\(f\)/.test(appSrc)
-    && /const compactSummary = /.test(appSrc),
+    && /const compactSummary = /.test(tableCoreSrc),
   'la vista compacta pierde información'
 );
 
@@ -430,7 +436,7 @@ check(
 );
 check(
   'S25: el resumen del renglón y el de la celda son el mismo texto',
-  (appSrc.match(/compactSummary\(f\)/g) || []).length >= 2 && /const compactSummary = /.test(appSrc),
+  (appSrc.match(/compactSummary\(f\)/g) || []).length >= 2 && /const compactSummary = /.test(tableCoreSrc),
   'el resumen está duplicado en dos lugares'
 );
 check(
