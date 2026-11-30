@@ -36,7 +36,8 @@ const SUITES = [
   { name: "tracked data", cmd: ["tools/harness/tracked-data-check.mjs"] },
   { name: "project id", cmd: ["tools/harness/project-id-check.mjs"] },
   { name: "owner", cmd: ["tools/harness/owner-check.mjs"] },
-  { name: "table core", cmd: ["tools/harness/table-core-check.mjs"] }
+  { name: "table core", cmd: ["tools/harness/table-core-check.mjs"] },
+  { name: "filter", cmd: ["tools/harness/filter-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {

@@ -202,7 +202,6 @@
       ["ejecutado", { id: "ejecutado", name: "Ejecutado", color: "#16A34A" }],
       ["no_aplica", { id: "no_aplica", name: "No aplica ejecutar", color: "#D97706" }]
     ]),
-    filterSups: new Set(),  // empty = all
     // S22: filtro por columna (autofiltro de Excel). La clave es el id de columna;
     // null/ausente = sin filtro en esa columna, Set vacío = nada pasa. Los chips de
     // filtro son el resumen de este estado, no un segundo mecanismo paralelo.
@@ -1389,7 +1388,6 @@
         const stId = String(f.get("estadoEjec") || "pendiente");
         if (state.hiddenStatuses.has(stId)) return false;
       }
-      if (state.filterSups.size > 0 && !state.filterSups.has(getSupId(f))) return false;
       if (tokens.length > 0) {
         let anyHit = false;
         for (const tok of tokens) {
@@ -2527,13 +2525,12 @@
       else state.filterTypes.add(t);
       refreshAll();
     };
-    const hasAnyFilter = state.filterTypes.size > 0 || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || state.filterSups.size > 0 || state.columnFilters.size > 0;
+    const hasAnyFilter = state.filterTypes.size > 0 || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || state.columnFilters.size > 0;
     makeChip("Todos", !hasAnyFilter, () => {
       state.filterTypes.clear();
       state.hiddenZones.clear();
       state.hiddenZoneAreas.clear();
       state.hiddenStatuses.clear();
-      state.filterSups.clear();
       state.columnFilters.clear();
       refreshAll();
     });
@@ -2543,6 +2540,11 @@
     for (const [colId, filter] of state.columnFilters) {
       const col = TABLE_COLUMNS.find(c => c.id === colId);
       if (!col) continue;
+      // Supervisor tiene su propio chip con el popover de tildes y el conteo N/M.
+      // Dibujar ademas el generico daria dos chips para el mismo estado: una sola
+      // vista, igual que una sola fuente. La flecha del encabezado de Sup escribe
+      // en este mismo mapa, asi que ese chip tambien la representa.
+      if (colId === "sup") continue;
       const label = `${col.label || colId} (${filter ? filter.size : 0}) ✕`;
       makeChip(label, true, () => {
         state.columnFilters.delete(colId);
@@ -2556,11 +2558,15 @@
     // Un chip por categoría, como Zonas y Estados: el patrón de la app.
     const supAll = [...new Set(state.points.map(f => getSupId(f)))];
     if (supAll.length > 1) {
-      const supVis = Math.max(0, supAll.length - state.filterSups.size);
-      const supLabel = state.filterSups.size > 0
+      // S22: el chip es una vista del filtro de columna `sup`, no un estado propio.
+      // La clave guarda los supervisores VISIBLES (inclusión); ausente = todos visibles.
+      const supFilter = state.columnFilters.get("sup") || null;
+      const supActive = supFilter !== null;
+      const supVis = supActive ? supFilter.size : supAll.length;
+      const supLabel = supActive
         ? `Supervisor (${supVis}/${supAll.length}) ▾`
         : "Supervisor ▾";
-      const cSup = makeChip(supLabel, state.filterSups.size > 0, (ev) => {
+      const cSup = makeChip(supLabel, supActive, (ev) => {
         openSupervisorsVisibilityPopover(ev.currentTarget);
       }, null, "Filtrar por supervisor");
       cSup.style.fontWeight = "600";
@@ -3367,21 +3373,34 @@
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "250px";
       const supIds = [...new Set(state.points.map(f => getSupId(f)))];
-      const hiddenSup = supIds.filter((sid) => state.filterSups.has(sid)).length;
+      // S22: el chip y la flecha del encabezado comparten estado. `columnFilters["sup"]`
+      // guarda los supervisores VISIBLES (inclusión); ocultar X es guardar el complemento.
+      const supKey = (sid) => {
+        const s = state.supervisors.get(sid);
+        const raw = String((s && s.initials) || "");
+        return raw === "" ? EMPTY_FILTER_KEY : CAT.foldText(raw);
+      };
+      const current = state.columnFilters.get("sup") || null;
+      const visibleIds = new Set(current ? supIds.filter((sid) => current.has(supKey(sid))) : supIds);
+      const applyVisibility = () => {
+        if (visibleIds.size === supIds.length) state.columnFilters.delete("sup");
+        else state.columnFilters.set("sup", new Set([...visibleIds].map(supKey)));
+      };
       const topRow = el("div", "", null, pop);
       topRow.style.cssText = "display:flex;align-items:center;gap:6px;padding:2px 6px 6px;";
       const allCb = el("input", "", null, topRow);
       allCb.type = "checkbox";
-      allCb.checked = hiddenSup === 0;
-      allCb.indeterminate = hiddenSup > 0 && hiddenSup < supIds.length;
+      const syncHeader = () => {
+        allCb.checked = visibleIds.size === supIds.length;
+        allCb.indeterminate = visibleIds.size > 0 && visibleIds.size < supIds.length;
+      };
+      syncHeader();
       allCb.title = "Marcar o desmarcar todos los supervisores";
       allCb.onchange = () => {
-        const boxes = [...pop.querySelectorAll("input[data-sup-id]")];
-        for (const b of boxes) {
-          if (allCb.checked) state.filterSups.delete(b.dataset.supId);
-          else state.filterSups.add(b.dataset.supId);
-          b.checked = allCb.checked;
-        }
+        visibleIds.clear();
+        if (allCb.checked) for (const sid of supIds) visibleIds.add(sid);
+        applyVisibility();
+        syncHeader();
         refreshAll();
       };
       el("span", "pop-title", "Visibilidad por Supervisor", topRow).style.padding = "0";
@@ -3398,10 +3417,12 @@
         const cb = el("input", "", null, lbl);
         cb.type = "checkbox";
         cb.dataset.supId = sid;
-        cb.checked = !state.filterSups.has(sid);
+        cb.checked = visibleIds.has(sid);
         cb.onchange = () => {
-          if (cb.checked) state.filterSups.delete(sid);
-          else state.filterSups.add(sid);
+          if (cb.checked) visibleIds.add(sid);
+          else visibleIds.delete(sid);
+          applyVisibility();
+          syncHeader();
           refreshAll();
         };
         const dot = el("span", "dot", null, lbl);
@@ -4650,7 +4671,7 @@
     state.selected.clear();
     state.focused = -1;
     state.filterZones.clear();
-    state.filterSups.clear();
+    state.columnFilters.delete("sup");
     styleCache = new WeakMap();
     ensureVectorLayer();
     refreshAll();
