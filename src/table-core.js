@@ -99,6 +99,12 @@
         case "numero": return [String(f.get("rolPT") || f.get("numero") || "")];
         case "codigo": return [getPointCode(f)];
         case "zona": return getPointZoneIds(f);
+        // Columna virtual (sin encabezado): el tipo de elemento. Un remate es también un
+        // punto, así que trae dos valores y el chip «Postes» lo incluye sin regla aparte.
+        case "tipo": {
+          if ((f.get("tipo") || "PUNTO") === "APERTURA") return ["APERTURA"];
+          return f.get("esRemate") ? ["REMATE", "PUNTO"] : ["PUNTO"];
+        }
         case "sup": {
           const s = state.supervisors.get(getSupId(f)) || DEFAULT_SUPERVISORS[0];
           return [String(s.initials || "")];

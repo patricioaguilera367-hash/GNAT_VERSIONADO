@@ -188,7 +188,6 @@
     collapsed: false,
     // Filtros dinámicos combinables
     search: "",
-    filterTypes: new Set(), // combinable: "PUNTO", "APERTURA", "REMATE" (vacío = todos)
     filterZones: new Set(), // legacy
     hiddenZones: new Set(), // visibilidad por exclusión (vacío = todas visibles; "__NONE__" = sin zona)
     // S14: conjunto aparte para el relleno. Antes el polígono leía `hiddenZones`, así que
@@ -1357,15 +1356,6 @@
     };
 
     const out = state.points.filter(f => {
-      if (state.filterTypes.size > 0) {
-        const isAp = (f.get("tipo") || "PUNTO") === "APERTURA";
-        const isRem = Boolean(f.get("esRemate"));
-        const isPoste = !isAp && !isRem;
-        const ok = (state.filterTypes.has("APERTURA") && isAp)
-          || (state.filterTypes.has("REMATE") && isRem)
-          || (state.filterTypes.has("PUNTO") && (isPoste || isRem));
-        if (!ok) return false;
-      }
       // Visibilidad de Zonas (por exclusión: todas visibles salvo las que están en hiddenZones)
       if (state.hiddenZones.size > 0) {
         const zids = getPointZoneIds(f);
@@ -1944,7 +1934,7 @@
     let seedFeats = selectedVisibleIndices().map(i => state.points[i]).filter(f => f && f.getGeometry());
     const nonApSel = seedFeats.filter(f => f.get("tipo") !== "APERTURA");
     if (nonApSel.length) seedFeats = nonApSel;
-    const hasFilter = state.filterTypes.size > 0 || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
     if (!seedFeats.length && hasFilter) {
       seedFeats = getFilteredPoints().filter(f => f.getGeometry() && f.get("tipo") !== "APERTURA");
     }
@@ -2542,14 +2532,23 @@
       return c;
     };
 
+    // El filtro por tipo vive en el motor unico: columnFilters["tipo"] guarda los tipos
+    // visibles (inclusion). Los chips son su vista, no un estado propio.
+    const typeKey = (t) => CAT.foldText(t);
+    const typeOn = (t) => {
+      const cur = state.columnFilters.get("tipo");
+      return Boolean(cur && cur.has(typeKey(t)));
+    };
     const toggleTypeChip = (t) => {
-      if (state.filterTypes.has(t)) state.filterTypes.delete(t);
-      else state.filterTypes.add(t);
+      const cur = new Set(state.columnFilters.get("tipo") || []);
+      if (cur.has(typeKey(t))) cur.delete(typeKey(t));
+      else cur.add(typeKey(t));
+      if (cur.size === 0) state.columnFilters.delete("tipo");
+      else state.columnFilters.set("tipo", cur);
       refreshAll();
     };
-    const hasAnyFilter = state.filterTypes.size > 0 || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || state.columnFilters.size > 0;
+    const hasAnyFilter = state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || state.columnFilters.size > 0;
     makeChip("Todos", !hasAnyFilter, () => {
-      state.filterTypes.clear();
       state.hiddenZones.clear();
       state.hiddenZoneAreas.clear();
       state.hiddenStatuses.clear();
@@ -2574,8 +2573,8 @@
       }, null, `Quitar el filtro de la columna ${col.label || colId}`);
     }
 
-    makeChip("Postes", state.filterTypes.has("PUNTO"), () => toggleTypeChip("PUNTO"));
-    makeChip("Aperturas ✕", state.filterTypes.has("APERTURA"), () => toggleTypeChip("APERTURA"), OPENING_COLOR);
+    makeChip("Postes", typeOn("PUNTO"), () => toggleTypeChip("PUNTO"));
+    makeChip("Aperturas ✕", typeOn("APERTURA"), () => toggleTypeChip("APERTURA"), OPENING_COLOR);
 
     // Un chip por categoría, como Zonas y Estados: el patrón de la app.
     const supAll = [...new Set(state.points.map(f => getSupId(f)))];
@@ -2595,8 +2594,8 @@
     }
 
     const remateCount = state.points.filter(f => f.get("esRemate")).length;
-    if (remateCount > 0 || state.filterTypes.has("REMATE")) {
-      makeChip(`▲ Remates (${remateCount})`, state.filterTypes.has("REMATE"), () => toggleTypeChip("REMATE"), "#7C3AED", "Combinable con otros filtros");
+    if (remateCount > 0 || typeOn("REMATE")) {
+      makeChip(`▲ Remates (${remateCount})`, typeOn("REMATE"), () => toggleTypeChip("REMATE"), "#7C3AED", "Combinable con otros filtros");
     }
 
     if (Array.isArray(state.graphNodes) && state.graphNodes.length > 0) {
@@ -2688,7 +2687,7 @@
       searchMissingNote.replaceChildren();
       searchMissingNote.classList.add("hidden");
     }
-    const hasFilter = state.filterTypes.size > 0 || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
     const mtLbl = state.selected.size > 0
       ? `Red MT (${state.selected.size})`
       : (hasFilter && visible.length > 0 ? `Red MT (${visible.length})` : "Red MT");
