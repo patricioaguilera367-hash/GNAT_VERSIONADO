@@ -2318,13 +2318,19 @@
       if (state.editingZoneId && state.editingZoneId !== z.id) continue;
       const ring = getZoneRingLonLat(z.id);
       if (!ring || ring.length < 3) continue;
-      // 1. Revisar vértices principales
+      // 1. Revisar vértices principales: el más cercano dentro del umbral, no el primero.
+      let nearest = null;
+      let nearestDist = Infinity;
       for (let i = 0; i < ring.length; i++) {
         const px = map.getPixelFromCoordinate(ol.proj.fromLonLat(ring[i], proj));
-        if (px && Math.hypot(px[0] - pixel[0], px[1] - pixel[1]) <= 13) {
-          return { zoneId: z.id, vertexIdx: i, isMidpoint: false };
+        if (!px) continue;
+        const d = Math.hypot(px[0] - pixel[0], px[1] - pixel[1]);
+        if (d <= 13 && d < nearestDist) {
+          nearestDist = d;
+          nearest = { zoneId: z.id, vertexIdx: i, isMidpoint: false };
         }
       }
+      if (nearest) return nearest;
       // 2. Revisar puntos medios de aristas (para insertar nuevo vértice)
       for (let i = 0; i < ring.length; i++) {
         const next = ring[(i + 1) % ring.length];
@@ -2338,6 +2344,28 @@
     return null;
   }
 
+  // Único dueño de la regla «cómo se borra un vértice de polígono». Lo invoca el
+  // bloqueador de captura del contextmenu (modo edit-poly), no un listener paralelo.
+  // Materializa el anillo igual que el arrastre, antes de probar el mínimo de 3
+  // vértices, y guarda una instantánea de undo antes de mutar.
+  function deletePolygonVertexAtPixel(pixel) {
+    const vHit = findPolygonVertexAtPixel(pixel);
+    if (!vHit || vHit.isMidpoint) return false;
+    const z = state.zones.get(vHit.zoneId);
+    if (!z) return false;
+    if (!z.customRing) z.customRing = getZoneRingLonLat(vHit.zoneId).map(p => [p[0], p[1]]);
+    if (!Array.isArray(z.customRing) || z.customRing.length <= 3) {
+      showToast("Un polígono requiere mínimo 3 vértices.", true);
+      return true;
+    }
+    pushUndoSnapshot("Editar polígono");
+    z.customRing.splice(vHit.vertexIdx, 1);
+    markDirty();
+    rebuildOverlayLayers();
+    showToast("Vértice eliminado del polígono.");
+    return true;
+  }
+
   const viewportEl = map.getViewport?.();
   if (viewportEl) {
     const blockGnatDuringPoly = (ev) => {
@@ -2345,6 +2373,9 @@
       ev.stopPropagation();
       ev.stopImmediatePropagation?.();
       if (ev.type === "contextmenu" || ev.type === "dblclick") ev.preventDefault();
+      if (ev.type === "contextmenu" && state.cursorMode === "edit-poly") {
+        deletePolygonVertexAtPixel(map.getEventPixel(ev));
+      }
     };
     for (const evName of ["mousedown", "mouseup", "click", "dblclick", "contextmenu"]) {
       viewportEl.addEventListener(evName, blockGnatDuringPoly, true);
@@ -4343,23 +4374,6 @@
 
   const onMapContextMenu = (ev) => {
     const pixel = map.getEventPixel(ev);
-    // En modo edición de polígono, clic derecho sobre un vértice lo elimina
-    if (state.cursorMode === "edit-poly") {
-      const vHit = findPolygonVertexAtPixel(pixel);
-      if (vHit && !vHit.isMidpoint) {
-        ev.preventDefault();
-        const z = state.zones.get(vHit.zoneId);
-        if (z?.customRing && z.customRing.length > 3) {
-          z.customRing.splice(vHit.vertexIdx, 1);
-          markDirty();
-          rebuildOverlayLayers();
-          showToast("Vértice eliminado del polígono.");
-        } else {
-          showToast("Un polígono requiere mínimo 3 vértices.", true);
-        }
-        return;
-      }
-    }
 
     if (state.hidePoles) return;
     let hit = null;
