@@ -194,7 +194,6 @@
     // ocultar una zona se llevaba puestos los puntos y no había forma de ver los puntos
     // sin el área pintada.
     hiddenZoneAreas: new Set(),
-    hiddenStatuses: new Set(),
     statuses: new Map([
       ["pendiente", { id: "pendiente", name: "Pendiente", color: "#64748B" }],
       ["en_ejecucion", { id: "en_ejecucion", name: "En ejecución", color: "#2563EB" }],
@@ -286,7 +285,7 @@
   // (script clásico cargado antes que app.js). Se inyectan el estado y los helpers que
   // antes cerraban sobre este IIFE y se reciben las funciones listas para usar.
   const {
-    getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters
+    getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible
   } = window.__C_TABLE_CORE.createTableCore({
     state,
     isHex,
@@ -1365,11 +1364,6 @@
           if (zids.every(z => state.hiddenZones.has(z))) return false;
         }
       }
-      // Visibilidad de Estados
-      if (state.hiddenStatuses.size > 0) {
-        const stId = String(f.get("estadoEjec") || "pendiente");
-        if (state.hiddenStatuses.has(stId)) return false;
-      }
       if (tokens.length > 0) {
         let anyHit = false;
         for (const tok of tokens) {
@@ -1934,7 +1928,7 @@
     let seedFeats = selectedVisibleIndices().map(i => state.points[i]).filter(f => f && f.getGeometry());
     const nonApSel = seedFeats.filter(f => f.get("tipo") !== "APERTURA");
     if (nonApSel.length) seedFeats = nonApSel;
-    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || Boolean(state.search.trim());
     if (!seedFeats.length && hasFilter) {
       seedFeats = getFilteredPoints().filter(f => f.getGeometry() && f.get("tipo") !== "APERTURA");
     }
@@ -2547,11 +2541,10 @@
       else state.columnFilters.set("tipo", cur);
       refreshAll();
     };
-    const hasAnyFilter = state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || state.columnFilters.size > 0;
+    const hasAnyFilter = state.hiddenZones.size > 0 || state.columnFilters.size > 0;
     makeChip("Todos", !hasAnyFilter, () => {
       state.hiddenZones.clear();
       state.hiddenZoneAreas.clear();
-      state.hiddenStatuses.clear();
       state.columnFilters.clear();
       refreshAll();
     });
@@ -2565,7 +2558,7 @@
       // Dibujar ademas el generico daria dos chips para el mismo estado: una sola
       // vista, igual que una sola fuente. La flecha del encabezado de Sup escribe
       // en este mismo mapa, asi que ese chip tambien la representa.
-      if (colId === "sup") continue;
+      if (colId === "sup" || colId === "estado") continue;
       const label = `${col.label || colId} (${filter ? filter.size : 0}) ✕`;
       makeChip(label, true, () => {
         state.columnFilters.delete(colId);
@@ -2622,9 +2615,10 @@
 
     // Desplegable compacto de visibilidad de Estados
     const totalSt = state.statuses.size;
-    const visSt = Math.max(0, totalSt - state.hiddenStatuses.size);
-    const stChipLabel = state.hiddenStatuses.size > 0 ? `Estados (${visSt}/${totalSt}) ▾` : "Estados ▾";
-    const cSt = makeChip(stChipLabel, state.hiddenStatuses.size > 0, (ev) => {
+    const stActive = state.columnFilters.has("estado");
+    const visSt = [...state.statuses.values()].filter(isStatusVisible).length;
+    const stChipLabel = stActive ? `Estados (${visSt}/${totalSt}) ▾` : "Estados ▾";
+    const cSt = makeChip(stChipLabel, stActive, (ev) => {
       openStatusesVisibilityPopover(ev.currentTarget);
     }, null, "Filtrar por estado de ejecución o crear nuevos estados");
     cSt.style.fontWeight = "600";
@@ -2687,7 +2681,7 @@
       searchMissingNote.replaceChildren();
       searchMissingNote.classList.add("hidden");
     }
-    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || state.hiddenStatuses.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || Boolean(state.search.trim());
     const mtLbl = state.selected.size > 0
       ? `Red MT (${state.selected.size})`
       : (hasFilter && visible.length > 0 ? `Red MT (${visible.length})` : "Red MT");
@@ -3360,6 +3354,21 @@
     showToast(`Zona "${zoneId}" eliminada.`);
   }
 
+  // El filtro por estado vive en el motor unico: columnFilters["estado"] guarda las claves
+  // VISIBLES (nombre plegado, mas la clave de vacio para filas de estado desconocido). Un
+  // estado no se renombra ni se borra, asi que la clave es estable; crear uno lo suma.
+  const statusKey = (st) => CAT.foldText(st.name);
+  const allStatusKeys = () => [...state.statuses.values()].map(statusKey).concat(EMPTY_FILTER_KEY);
+  const isStatusVisible = (st) => {
+    const cur = state.columnFilters.get("estado");
+    return !cur || cur.has(statusKey(st));
+  };
+  const setStatusVisible = (st, on) => {
+    const next = withKeyVisible(state.columnFilters.get("estado") || null, allStatusKeys(), statusKey(st), on);
+    if (next) state.columnFilters.set("estado", next);
+    else state.columnFilters.delete("estado");
+  };
+
   function createStatus(name, color) {
     const raw = String(name || "").trim();
     if (!raw) return null;
@@ -3370,6 +3379,9 @@
     const used = new Set([...state.statuses.values()].map(s => s.color.toUpperCase()));
     const chosenColor = isHex(color) ? color : nextHighContrastColor(used);
     state.statuses.set(id, { id, name: raw, color: chosenColor });
+    // Si hay un filtro por estado activo, el nuevo estado se suma a los visibles: de lo
+    // contrario quedaria oculto sin que nadie lo pidiera.
+    if (state.columnFilters.has("estado")) setStatusVisible(state.statuses.get(id), true);
     markDirty();
     refreshAll();
     return id;
@@ -3651,7 +3663,7 @@
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "240px";
       const stIds = [...state.statuses.keys()];
-      const hiddenSt = stIds.filter((id) => state.hiddenStatuses.has(id)).length;
+      const hiddenSt = stIds.filter((id) => !isStatusVisible(state.statuses.get(id))).length;
       const topRow = el("div", "", null, pop);
       topRow.style.cssText = "display:flex;align-items:center;gap:6px;padding:2px 6px 6px;";
       const allCb = el("input", "", null, topRow);
@@ -3662,8 +3674,7 @@
       allCb.onchange = () => {
         const boxes = [...pop.querySelectorAll("input[data-status-id]")];
         for (const b of boxes) {
-          if (allCb.checked) state.hiddenStatuses.delete(b.dataset.statusId);
-          else state.hiddenStatuses.add(b.dataset.statusId);
+          setStatusVisible(state.statuses.get(b.dataset.statusId), allCb.checked);
           b.checked = allCb.checked;
         }
         refreshAll();
@@ -3676,10 +3687,9 @@
         const cb = el("input", "", null, row);
         cb.type = "checkbox";
         cb.dataset.statusId = st.id;
-        cb.checked = !state.hiddenStatuses.has(st.id);
+        cb.checked = isStatusVisible(st);
         cb.onchange = () => {
-          if (cb.checked) state.hiddenStatuses.delete(st.id);
-          else state.hiddenStatuses.add(st.id);
+          setStatusVisible(st, cb.checked);
           refreshAll();
         };
         const d = el("span", "dot", null, row);
@@ -4676,6 +4686,7 @@
     state.focused = -1;
     state.filterZones.clear();
     state.columnFilters.delete("sup");
+    state.columnFilters.delete("estado");
     styleCache = new WeakMap();
     ensureVectorLayer();
     refreshAll();

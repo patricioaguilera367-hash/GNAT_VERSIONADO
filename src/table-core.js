@@ -140,7 +140,19 @@
       return true;
     }
 
-    return { getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters };
+    // Edita un filtro de inclusión (Set de claves visibles, o null = sin filtro) mostrando u
+    // ocultando una clave. `allKeys` es toda clave posible: si tras el cambio están todas
+    // visibles, el filtro deja de existir (null) en vez de quedar como un conjunto lleno que
+    // miente diciendo que hay un filtro activo. Un solo dueño de esta regla: los popovers de
+    // chips y la creación de estados la usan en vez de reescribirla cada uno.
+    function withKeyVisible(current, allKeys, key, on) {
+      const next = new Set(current || allKeys);
+      if (on) next.add(key);
+      else next.delete(key);
+      return allKeys.every((k) => next.has(k)) ? null : next;
+    }
+
+    return { getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible };
   };
 
   window.__C_TABLE_CORE = { createTableCore };

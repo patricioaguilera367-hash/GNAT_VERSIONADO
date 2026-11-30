@@ -39,6 +39,7 @@ const SUITES = [
   { name: "table core", cmd: ["tools/harness/table-core-check.mjs"] },
   { name: "filter", cmd: ["tools/harness/filter-check.mjs", "."] },
   { name: "type filter", cmd: ["tools/harness/type-filter-check.mjs", "."] },
+  { name: "status filter", cmd: ["tools/harness/status-filter-check.mjs", "."] },
   { name: "poly vertex", cmd: ["tools/harness/poly-vertex-check.mjs"] }
 ];
 
