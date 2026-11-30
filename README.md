@@ -5,8 +5,8 @@ publicadas como un commit por versión. Cada tag `vX.Y.Z` marca un snapshot comp
 de la extensión tal como se construyó en ese paso.
 
 Este repositorio es un **archivo histórico**, no la rama de desarrollo. La carpeta
-`extension/` siempre contiene el estado de la versión del último commit de snapshot,
-que es `v13.0.6` y sirve como build cargable.
+`extension/` contiene el estado del último commit de snapshot y sirve como build cargable; la
+versión concreta es la que declara `extension/manifest.json`, que es la fuente y no se repite acá.
 
 Los archivos se guardan byte a byte como se construyeron: `.gitattributes` desactiva
 la normalización de finales de línea, así que un `git checkout` de cualquier tag
@@ -34,6 +34,21 @@ Para cargar una versión anterior, primero hay que materializarla:
 ```bash
 git checkout v10.7 -- extension
 ```
+
+## Verificación
+
+Los chequeos y el build salen de `src/`, que es la fuente única: `build-versions/` es salida
+generada y nunca se edita a mano.
+
+```bash
+node tools/build-version.mjs <ver> --out <dir>   # materializa un build desde src/
+node tools/run-checks.mjs --build <ver>          # construye y corre el arnés completo
+node --test tools/*.test.mjs tools/*/*.test.mjs  # pruebas unitarias
+```
+
+`run-checks` es el comando único: la lista de chequeos vive sólo ahí. Todos los controles se
+escriben contra la versión anterior, así que un chequeo que no falla antes del arreglo no prueba
+nada.
 
 ## Índice de versiones
 

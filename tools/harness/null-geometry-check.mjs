@@ -2,23 +2,33 @@
 // feature sin geometría: se saltea y, si no quedan 3 puntos, devuelve vacío en vez de
 // lanzar; (2) una fila pegada sin coordenadas se rechaza con un mensaje.
 //
-// El chequeo extrae `getZoneRingLonLat` y `pasteRowRejection` del fuente real y los
+// El chequeo extrae `getZoneRingLonLat` y `getFeatureCoordinates` de `src/geo-core.js`
+// (R8: ya no viven en el IIFE de app.js) y `pasteRowRejection` de `src/app.js`, y los
 // evalúa con entradas falsas; no reimplementa la lógica.
 //
-//   node tools/harness/null-geometry-check.mjs [src/app.js]
+//   node tools/harness/null-geometry-check.mjs [src/app.js] [src/geo-core.js]
 //
-// exit 0 verde · exit 1 rojo · exit 2 no se pudo leer el fuente
+// exit 0 verde · exit 1 rojo · exit 2 no se pudo leer un fuente
 import fs from "node:fs";
 import path from "node:path";
 
-// `-` lee el fuente por stdin, para poder correr el chequeo contra `git show`
-// (rojo contra el fuente anterior) sin escribir un archivo temporal.
-const file = process.argv[2] === "-" ? null : (process.argv[2] || path.join("src", "app.js"));
-let src;
+// `-` en el primer argumento lee app.js por stdin, para poder correr el chequeo contra
+// `git show` (rojo contra el fuente anterior) sin escribir un archivo temporal. El
+// segundo argumento siempre es una ruta de archivo.
+const appFile = process.argv[2] === "-" ? null : (process.argv[2] || path.join("src", "app.js"));
+const geoFile = process.argv[3] || path.join("src", "geo-core.js");
+let appSrc;
+let geoSrc;
 try {
-  src = file ? fs.readFileSync(file, "utf8") : fs.readFileSync(0, "utf8");
+  appSrc = appFile ? fs.readFileSync(appFile, "utf8") : fs.readFileSync(0, "utf8");
 } catch (err) {
-  console.error(`no se pudo leer ${file || "stdin"}: ${err.message}`);
+  console.error(`no se pudo leer ${appFile || "stdin"}: ${err.message}`);
+  process.exit(2);
+}
+try {
+  geoSrc = fs.readFileSync(geoFile, "utf8");
+} catch (err) {
+  console.error(`no se pudo leer ${geoFile}: ${err.message}`);
   process.exit(2);
 }
 
@@ -35,13 +45,13 @@ function sliceBalanced(source, start, open, close) {
   return null;
 }
 
-function extractFn(name) {
-  const anchor = src.indexOf(`function ${name}(`);
+function extractFn(name, source) {
+  const anchor = source.indexOf(`function ${name}(`);
   if (anchor < 0) {
     console.error(`ROJO: no se encontró \`function ${name}(\` en el fuente.`);
     process.exit(1);
   }
-  const body = sliceBalanced(src, src.indexOf("{", anchor), "{", "}");
+  const body = sliceBalanced(source, source.indexOf("{", anchor), "{", "}");
   if (!body) {
     console.error(`ROJO: el cuerpo de ${name} no está balanceado.`);
     process.exit(1);
@@ -51,10 +61,10 @@ function extractFn(name) {
 
 const getZoneRingLonLat = new Function(
   "state", "map", "ol", "getPointZoneIds", "convexHullLonLat",
-  `return ((zoneId) => ${extractFn("getZoneRingLonLat")});`
+  `return ((zoneId) => ${extractFn("getZoneRingLonLat", geoSrc)});`
 );
-const pasteRowRejection = new Function(`return ((lonlat) => ${extractFn("pasteRowRejection")});`)();
-const getFeatureCoordinates = new Function(`return ((f) => ${extractFn("getFeatureCoordinates")});`)();
+const pasteRowRejection = new Function(`return ((lonlat) => ${extractFn("pasteRowRejection", appSrc)});`)();
+const getFeatureCoordinates = new Function(`return ((f) => ${extractFn("getFeatureCoordinates", geoSrc)});`)();
 
 // --- arnes falsos ---------------------------------------------------------
 const geom = (coords) => ({ getCoordinates: () => coords });
@@ -118,9 +128,8 @@ run("fila con una sola coordenada se rechaza",
 // --- R6.5: la geometría nula no se desreferencia fuera de las funciones de zona ----------
 // La guardia vive en UNA función compartida (`getFeatureCoordinates`): devuelve las
 // coordenadas o null. Cada sitio la usa y salta o devuelve ante null. Acá se evalúa la
-// función real extraída del fuente, y el conteo de llamadas prueba que está cableada en
-// la definición y en los diez sitios (nueve del verificador + la línea 1865, el destino
-// de los rayos, que el verificador no listó), no sólo definida y sin usar.
+// función real extraída de geo-core.js, y el conteo de llamadas prueba que está definida
+// ahí y cableada en los diez sitios de app.js, no sólo definida y sin usar.
 const nullGeomFeat = () => ({ getGeometry: () => null });
 const noGetGeometryFeat = () => ({});
 const validFeat = (coords) => ({ getGeometry: () => ({ getCoordinates: () => coords }) });
@@ -149,9 +158,10 @@ run("la guardia tolera un feature sin getGeometry",
 run("la guardia devuelve las coordenadas cuando hay geometría",
   () => getFeatureCoordinates(validFeat([1, 2])), [1, 2]);
 
-run("la guardia está cableada en la definición y en los diez sitios",
-  () => (src.match(/getFeatureCoordinates\(/g) || []).length >= 11,
+run("la guardia está definida en geo-core y cableada en los diez sitios de app.js",
+  () => (geoSrc.match(/getFeatureCoordinates\(/g) || []).length >= 1 &&
+        (appSrc.match(/getFeatureCoordinates\(/g) || []).length >= 10,
   true);
 
-console.log(JSON.stringify({ check: "r6.4 + r6.5 null geometry", file: file || "stdin", pass, fail }, null, 2));
+console.log(JSON.stringify({ check: "r6.4 + r6.5 null geometry", files: [appFile || "stdin", geoFile], pass, fail }, null, 2));
 process.exit(fail.length ? 1 : 0);

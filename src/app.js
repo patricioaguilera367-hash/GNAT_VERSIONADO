@@ -301,14 +301,6 @@
     foldText: CAT.foldText
   });
 
-  // R6.5 — Guardia única de geometría nula: devuelve las coordenadas o null. Ningún
-  // llamador desreferencia `getGeometry().getCoordinates()` por su cuenta: los sitios
-  // pasan por acá y saltan ante null en vez de lanzar.
-  function getFeatureCoordinates(f) {
-    const geometry = f && typeof f.getGeometry === "function" ? f.getGeometry() : null;
-    return geometry ? geometry.getCoordinates() : null;
-  }
-
   const getLinkedOpeningsForPoste = (f) => {
     if (!f || f.get("tipo") === "APERTURA") return [];
     const directIds = new Set(Array.isArray(f.get("aperturasIds")) ? f.get("aperturasIds").map(String) : []);
@@ -1545,19 +1537,18 @@
     return lower.concat(upper);
   }
 
-  function getZoneRingLonLat(zoneId) {
-    const z = state.zones.get(zoneId);
-    if (!z) return null;
-    if (Array.isArray(z.customRing) && z.customRing.length >= 3) {
-      return z.customRing;
-    }
-    const proj = map.getView().getProjection();
-    const zPts = state.points
-      .filter(f => f.getGeometry() && getPointZoneIds(f).includes(zoneId))
-      .map(f => ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj));
-    if (zPts.length < 3) return null;
-    return convexHullLonLat(zPts);
-  }
+  // R8 — las funciones de geometría cubiertas por el arnés viven en src/geo-core.js
+  // (script clásico cargado antes que app.js). Se inyectan el estado y los helpers que
+  // antes cerraban sobre este IIFE y se reciben las funciones listas para usar.
+  const {
+    getFeatureCoordinates, getZoneRingLonLat
+  } = window.__C_GEO_CORE.createGeoCore({
+    state,
+    map,
+    ol,
+    getPointZoneIds,
+    convexHullLonLat
+  });
 
   function generateZonePolygonFromPoints(zoneId) {
     const z = state.zones.get(zoneId);
