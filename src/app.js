@@ -188,10 +188,8 @@
     collapsed: false,
     // Filtros dinámicos combinables
     search: "",
-    hiddenZones: new Set(), // visibilidad por exclusión (vacío = todas visibles; "__NONE__" = sin zona)
-    // S14: conjunto aparte para el relleno. Antes el polígono leía `hiddenZones`, así que
-    // ocultar una zona se llevaba puestos los puntos y no había forma de ver los puntos
-    // sin el área pintada.
+    // S14: conjunto aparte para el relleno de zona (los puntos se filtran por columnFilters["zona"]):
+    // ocultar el área no oculta los puntos ni al revés.
     hiddenZoneAreas: new Set(),
     statuses: new Map([
       ["pendiente", { id: "pendiente", name: "Pendiente", color: "#64748B" }],
@@ -1354,15 +1352,6 @@
     };
 
     const out = state.points.filter(f => {
-      // Visibilidad de Zonas (por exclusión: todas visibles salvo las que están en hiddenZones)
-      if (state.hiddenZones.size > 0) {
-        const zids = getPointZoneIds(f);
-        if (zids.length === 0) {
-          if (state.hiddenZones.has("__NONE__")) return false;
-        } else {
-          if (zids.every(z => state.hiddenZones.has(z))) return false;
-        }
-      }
       if (tokens.length > 0) {
         let anyHit = false;
         for (const tok of tokens) {
@@ -1556,7 +1545,7 @@
     return true;
   }
 
-  // S14: pintar el área y filtrar los puntos son dos decisiones distintas. `hiddenZones`
+  // S14: pintar el área y filtrar los puntos son dos decisiones distintas. `columnFilters["zona"]`
   // decide qué puntos pasan; `hiddenZoneAreas` decide qué relleno se pinta. Puro a
   // propósito: recibe sólo lo que necesita, y no puede ver el filtro de puntos.
   function isZoneAreaPainted(showHulls, hiddenAreas, zoneId) {
@@ -1592,7 +1581,7 @@
       for (const f of state.points) for (const zid of getPointZoneIds(f)) zonesWithPoints.add(zid);
       for (const f of visible) for (const zid of getPointZoneIds(f)) zonesVisible.add(zid);
       for (const z of state.zones.values()) {
-        if (state.hiddenZones.has(z.id)) continue;
+        if (!isZoneVisible(z.id)) continue;
         // El área apagada sólo apaga el relleno: los puntos de la zona siguen ahí.
         if (!isZoneAreaPainted(state.showHulls, state.hiddenZoneAreas, z.id)) continue;
         if (zonesWithPoints.has(z.id) && !zonesVisible.has(z.id)) continue;
@@ -1926,7 +1915,7 @@
     let seedFeats = selectedVisibleIndices().map(i => state.points[i]).filter(f => f && f.getGeometry());
     const nonApSel = seedFeats.filter(f => f.get("tipo") !== "APERTURA");
     if (nonApSel.length) seedFeats = nonApSel;
-    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.columnFilters.has("zona") || Boolean(state.search.trim());
     if (!seedFeats.length && hasFilter) {
       seedFeats = getFilteredPoints().filter(f => f.getGeometry() && f.get("tipo") !== "APERTURA");
     }
@@ -2539,9 +2528,8 @@
       else state.columnFilters.set("tipo", cur);
       refreshAll();
     };
-    const hasAnyFilter = state.hiddenZones.size > 0 || state.columnFilters.size > 0;
+    const hasAnyFilter = state.columnFilters.size > 0;
     makeChip("Todos", !hasAnyFilter, () => {
-      state.hiddenZones.clear();
       state.hiddenZoneAreas.clear();
       state.columnFilters.clear();
       refreshAll();
@@ -2679,7 +2667,7 @@
       searchMissingNote.replaceChildren();
       searchMissingNote.classList.add("hidden");
     }
-    const hasFilter = state.columnFilters.has("tipo") || state.hiddenZones.size > 0 || Boolean(state.search.trim());
+    const hasFilter = state.columnFilters.has("tipo") || state.columnFilters.has("zona") || Boolean(state.search.trim());
     const mtLbl = state.selected.size > 0
       ? `Red MT (${state.selected.size})`
       : (hasFilter && visible.length > 0 ? `Red MT (${visible.length})` : "Red MT");
@@ -3329,10 +3317,34 @@
     const used = new Set([...state.zones.values()].map(z => z.color.toUpperCase()));
     const chosenColor = isHex(color) ? color : nextHighContrastColor(used);
     state.zones.set(id, { id, name: raw || id, color: chosenColor, customRing: null });
+    // Con un filtro por zona activo, la nueva se suma a las visibles: si no, nacería oculta.
+    if (state.columnFilters.has("zona")) setZoneVisible(id, true);
     markDirty();
     refreshAll();
     return id;
   }
+
+  // El filtro de puntos por zona vive en el motor unico: columnFilters["zona"] guarda las claves
+  // VISIBLES (id plegado; "__NONE__" = sin zona = la clave de vacio del motor). Una fila con varias
+  // zonas se ve mientras ALGUNA este visible. Crear una zona la suma al filtro activo.
+  const zoneKey = (id) => (id === "__NONE__" ? EMPTY_FILTER_KEY : CAT.foldText(id));
+  const allZoneKeys = () => [...state.zones.keys()].map(zoneKey).concat(EMPTY_FILTER_KEY);
+  const isZoneVisible = (id) => {
+    const cur = state.columnFilters.get("zona");
+    return !cur || cur.has(zoneKey(id));
+  };
+  const setZoneVisible = (id, on) => {
+    const next = withKeyVisible(state.columnFilters.get("zona") || null, allZoneKeys(), zoneKey(id), on);
+    if (next) state.columnFilters.set("zona", next);
+    else state.columnFilters.delete("zona");
+  };
+  // «Solo esta»: unica zona visible. Si es la unica que existe, no hay nada que filtrar.
+  const showOnlyZone = (id) => {
+    const keys = allZoneKeys();
+    const only = new Set([zoneKey(id)]);
+    if (keys.every((k) => only.has(k))) state.columnFilters.delete("zona");
+    else state.columnFilters.set("zona", only);
+  };
 
   function deleteZone(zoneId) {
     if (["D", "T", "F"].includes(zoneId)) {
@@ -3340,7 +3352,8 @@
       return;
     }
     state.zones.delete(zoneId);
-    state.hiddenZones.delete(zoneId);
+    // Ya fuera del mapa, su clave sale del filtro; si no quedaba nada oculto, el filtro desaparece.
+    if (state.columnFilters.has("zona")) setZoneVisible(zoneId, false);
     for (const f of state.points) {
       const cur = Array.isArray(f.get("bloques")) ? f.get("bloques").filter(z => z !== zoneId) : [];
       f.set("bloques", cur);
@@ -3629,9 +3642,8 @@
         });
         cbArea.dataset.zoneArea = id;
 
-        mkToggle("Puntos", !state.hiddenZones.has(id), `Mostrar los puntos de ${label}`, (on) => {
-          if (on) state.hiddenZones.delete(id);
-          else state.hiddenZones.add(id);
+        mkToggle("Puntos", isZoneVisible(id), `Mostrar los puntos de ${label}`, (on) => {
+          setZoneVisible(id, on);
           refreshAll();
         });
 
@@ -3639,9 +3651,7 @@
         bSolo.style.cssText = "padding:1px 6px;font-size:10px;";
         bSolo.title = "Mostrar los puntos de esta zona y filtrar los de las demás";
         bSolo.onclick = () => {
-          state.hiddenZones.clear();
-          for (const oz of state.zones.keys()) if (oz !== id) state.hiddenZones.add(oz);
-          if (id !== "__NONE__") state.hiddenZones.add("__NONE__");
+          showOnlyZone(id);
           refreshAll();
           openZonesVisibilityPopover(anchorEl);
         };
@@ -3998,7 +4008,7 @@
 
         // Ocultar/mostrar la zona entera: pines y polígono, con el mismo set que
         // usa el filtro de puntos, para que la tabla y el mapa no se contradigan.
-        const isHidden = state.hiddenZones.has(z.id);
+        const isHidden = !isZoneVisible(z.id);
         const bEye = el("button", "btn-outline icon-btn", "", row);
         bEye.textContent = isHidden ? "◌" : "◉";
         bEye.title = isHidden
@@ -4006,8 +4016,7 @@
           : `Ocultar "${z.name}" del mapa (puntos y polígono)`;
         if (isHidden) bEye.style.opacity = "0.55";
         bEye.onclick = () => {
-          if (state.hiddenZones.has(z.id)) state.hiddenZones.delete(z.id);
-          else state.hiddenZones.add(z.id);
+          setZoneVisible(z.id, !isZoneVisible(z.id));
           markDirty(); refreshAll(); btnZonas.click();
         };
 
@@ -4662,6 +4671,7 @@
     state.focused = -1;
     state.columnFilters.delete("sup");
     state.columnFilters.delete("estado");
+    state.columnFilters.delete("zona"); // las zonas son del proyecto, como los estados
     styleCache = new WeakMap();
     ensureVectorLayer();
     refreshAll();

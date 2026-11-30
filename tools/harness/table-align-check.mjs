@@ -180,7 +180,7 @@ const areaSrc = /function isZoneAreaPainted\(([^)]*)\) \{([\s\S]*?)\n  \}/.exec(
 check('S14: existe un predicado propio para el área pintada', Boolean(areaSrc));
 check(
   'S14: el predicado del área no consulta el filtro de puntos',
-  Boolean(areaSrc) && !/hiddenZones/.test(areaSrc[1] + areaSrc[2]),
+  Boolean(areaSrc) && !/hiddenZones|setZoneVisible|isZoneVisible|columnFilters/.test(areaSrc[1] + areaSrc[2]),
   'el área sigue leyendo el mismo conjunto que el filtro de puntos'
 );
 if (areaSrc) {
@@ -203,12 +203,12 @@ check('S14: cada zona tiene una casilla etiquetada para el área', areaAt > 0);
 check('S14: cada zona tiene una casilla etiquetada para los puntos', pointsAt > 0);
 check(
   'S14: la casilla del área no filtra puntos',
-  areaToggleSrc.length > 50 && /hiddenZoneAreas/.test(areaToggleSrc) && !/hiddenZones/.test(areaToggleSrc),
+  areaToggleSrc.length > 50 && /hiddenZoneAreas/.test(areaToggleSrc) && !/hiddenZones|setZoneVisible|columnFilters/.test(areaToggleSrc),
   'la casilla del área sigue tocando el filtro de puntos'
 );
 check(
   'S14: la casilla de puntos no apaga el área',
-  pointsToggleSrc.length > 50 && /hiddenZones/.test(pointsToggleSrc) && !/hiddenZoneAreas/.test(pointsToggleSrc),
+  pointsToggleSrc.length > 50 && /setZoneVisible/.test(pointsToggleSrc) && !/hiddenZoneAreas/.test(pointsToggleSrc),
   'la casilla de puntos sigue tocando el relleno'
 );
 check(
