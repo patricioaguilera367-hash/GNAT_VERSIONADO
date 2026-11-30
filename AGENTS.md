@@ -44,6 +44,25 @@ Cuándo **no** aplica: pedidos triviales y sin ambigüedad («hacé el push», �
 Reescribir todo convierte el protocolo en interrogatorio y el humano deja de leerlo, que es peor
 que no tenerlo.
 
+## Cómo se decide
+
+El humano define el problema, las reglas del negocio y el resultado esperado; no tiene por qué saber
+cómo se resuelve. Quien investiga y recomienda lo técnico es el agente.
+
+- **Recomendar, no listar.** Ante una decisión técnica, el agente investiga el código y lo que ya
+  existe, elige una opción, dice por qué y muestra cómo se vería en uso. No devuelve un menú de
+  opciones para que el humano elija lo que no le corresponde. Sólo se pregunta lo que únicamente el
+  humano sabe: reglas de su trabajo, ejemplos reales, qué resultado espera.
+- **Mencionar no es pedir.** Una idea del humano se evalúa; si hay algo mejor, se dice y se explica.
+  No se implementa por haber sido nombrada.
+- **Buscar antes de escribir.** Antes de una función nueva, buscar si el repo ya tiene una que
+  resuelva lo mismo. Dos implementaciones de una misma regla son el defecto que más se repitió acá
+  (filtros, anillo de zona): cada regla tiene un dueño y los demás lo consumen (ver «Reglas»).
+- **Cada defecto deja una protección.** Un bug corregido deja un chequeo que lo detecte si vuelve,
+  escrito antes del arreglo.
+- **Cerrar sin expandir.** Se termina cuando el pedido está resuelto y verificado. Las mejoras que
+  aparecen en el camino se anotan aparte; no entran solas.
+
 ## Antes de afirmar que algo está terminado
 
 1. Corré el chequeo que cubre el cambio y mostrá su salida.
