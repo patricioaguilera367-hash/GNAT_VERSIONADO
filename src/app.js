@@ -92,6 +92,7 @@
   // 1. CONSTANTES (IMPORTADAS DESDE src/catalogs.js)
   // =========================================================================
   const OPENING_COLOR = "#DC2626";
+  const ZONE_D_COLOR = "#7F1D1D"; // rojo oscuro: no puede empatar con OPENING_COLOR
   const UNASSIGNED_ZONE_COLOR = "#475569";
   const UMBRAL_ETIQUETA = 25;
   // Tolerancia para decir "esta coordenada es este punto": 150 m cubre el redondeo de
@@ -168,7 +169,7 @@
     spans: [],              // Array<{ id, from, to, coords: [[lon,lat],[lon,lat]], display, voltage }> (vectores MT A->B)
     graphNodes: [],         // Array<{ code, lonlat, coci3f, sseeCode }> (postes intermedios solo visuales, sin ensuciar la tabla)
     zones: new Map([
-      ["D", { id: "D", name: "Zona desconectada (D)", color: "#DC2626", customRing: null }],
+      ["D", { id: "D", name: "Zona desconectada (D)", color: ZONE_D_COLOR, customRing: null }],
       ["T", { id: "T", name: "Zona de trabajo (T)", color: "#00C853", customRing: null }],
       ["F", { id: "F", name: "Punto de faenas (F)", color: "#FF6D00", customRing: null }]
     ]),
@@ -179,16 +180,14 @@
     autoPrefixF: true,      // Pin [F] activo por defecto para Frontel
     selected: new Set(),    // Set<number> (indices in state.points)
     focused: -1,            // index in state.points
-    cursorMode: "nav",      // "nav" | "box" | "add" | "link-opening" | "place-missing" | "edit-poly" | "draw-poly"
+    cursorMode: "nav",      // "nav" | "box" | "add" | "link-opening" | "edit-poly" | "draw-poly"
     editingZoneId: null,    // ID de la zona cuyo polígono se está editando o dibujando
     drawingCoords: [],      // vértices temporales al dibujar polígono nuevo
     pendingLinkIndices: [], // indices waiting to be linked to clicked/created opening
-    pendingMissingCodes: [],// queue of missing codes to place on map click by click
     drawerOpen: true,
     collapsed: false,
     // Filtros dinámicos combinables
     search: "",
-    filterZones: new Set(), // legacy
     hiddenZones: new Set(), // visibilidad por exclusión (vacío = todas visibles; "__NONE__" = sin zona)
     // S14: conjunto aparte para el relleno. Antes el polígono leía `hiddenZones`, así que
     // ocultar una zona se llevaba puestos los puntos y no había forma de ver los puntos
@@ -345,7 +344,7 @@
   const autoAssignHighContrastZones = () => {
     let i = 0;
     for (const z of state.zones.values()) {
-      if (z.id === "D") { z.color = "#DC2626"; continue; }
+      if (z.id === "D") { z.color = ZONE_D_COLOR; continue; }
       if (z.id === "T") { z.color = "#00C853"; continue; }
       if (z.id === "F") { z.color = "#FF6D00"; continue; }
       z.color = HIGH_CONTRAST_PALETTE[i % HIGH_CONTRAST_PALETTE.length];
@@ -1593,7 +1592,6 @@
       for (const f of state.points) for (const zid of getPointZoneIds(f)) zonesWithPoints.add(zid);
       for (const f of visible) for (const zid of getPointZoneIds(f)) zonesVisible.add(zid);
       for (const z of state.zones.values()) {
-        if (state.filterZones.size > 0 && !state.filterZones.has(z.id)) continue;
         if (state.hiddenZones.has(z.id)) continue;
         // El área apagada sólo apaga el relleno: los puntos de la zona siguen ahí.
         if (!isZoneAreaPainted(state.showHulls, state.hiddenZoneAreas, z.id)) continue;
@@ -4224,11 +4222,11 @@
     state.cursorMode = mode;
     btnModeNav.classList.toggle("active", mode === "nav");
     btnModeBox.classList.toggle("active", mode === "box");
-    btnModeAdd.classList.toggle("active", mode === "add" || mode === "link-opening" || mode === "place-missing");
+    btnModeAdd.classList.toggle("active", mode === "add" || mode === "link-opening");
     btnModePoly.classList.toggle("active", mode === "edit-poly" || mode === "draw-poly");
 
     if (viewportEl) {
-      viewportEl.style.cursor = (mode === "add" || mode === "link-opening" || mode === "place-missing" || mode === "draw-poly" || mode === "box")
+      viewportEl.style.cursor = (mode === "add" || mode === "link-opening" || mode === "draw-poly" || mode === "box")
         ? "crosshair" : "";
     }
 
@@ -4277,11 +4275,6 @@
     setCursorMode("link-opening", `Haz clic en una apertura (✕) o en un punto vacío para vincular ${indices.length} elemento(s)`);
   }
 
-  function startPlaceMissingCodesQueue(codes) {
-    state.pendingMissingCodes = [...codes];
-    if (!state.pendingMissingCodes.length) return;
-    setCursorMode("place-missing", `Haz clic en el mapa para ubicar "${state.pendingMissingCodes[0]}" (${state.pendingMissingCodes.length} restante(s))`);
-  }
 
   const onMapSingleClick = (evt) => {
     closePopover();
@@ -4292,22 +4285,6 @@
       return;
     }
     if (state.cursorMode === "edit-poly") {
-      return;
-    }
-    if (state.cursorMode === "place-missing" && state.pendingMissingCodes.length > 0) {
-      const code = state.pendingMissingCodes.shift();
-      const [lon, lat] = ol.proj.toLonLat(evt.coordinate, map.getView().getProjection());
-      const feat = upsertPointOnMap({ codigo: code, lonlat: [lon, lat], tipo: "PUNTO", bloqueId: "T", bloques: ["T"] });
-      state.selected.add(state.points.indexOf(feat));
-      ensureVectorLayer();
-      markDirty();
-      refreshAll();
-      if (state.pendingMissingCodes.length > 0) {
-        setCursorMode("place-missing", `Haz clic en el mapa para ubicar "${state.pendingMissingCodes[0]}" (${state.pendingMissingCodes.length} restante(s))`);
-      } else {
-        setCursorMode("nav");
-        showToast("Todos los códigos pendientes fueron ubicados.");
-      }
       return;
     }
 
@@ -4536,7 +4513,6 @@
     if (state.cursorMode === "draw-poly") finishPolygonDrawMode();
     else {
       state.pendingLinkIndices = [];
-      state.pendingMissingCodes = [];
       state.editingZoneId = null;
       setCursorMode("nav");
       rebuildOverlayLayers();
@@ -4591,7 +4567,7 @@
   function loadProjectData(data) {
     state.zones.clear();
     for (const [id, def] of [
-      ["D", { id: "D", name: "Zona desconectada (D)", color: "#DC2626", customRing: null }],
+      ["D", { id: "D", name: "Zona desconectada (D)", color: ZONE_D_COLOR, customRing: null }],
       ["T", { id: "T", name: "Zona de trabajo (T)", color: "#00C853", customRing: null }],
       ["F", { id: "F", name: "Punto de faenas (F)", color: "#FF6D00", customRing: null }]
     ]) {
@@ -4684,7 +4660,6 @@
     state.points = feats;
     state.selected.clear();
     state.focused = -1;
-    state.filterZones.clear();
     state.columnFilters.delete("sup");
     state.columnFilters.delete("estado");
     styleCache = new WeakMap();
@@ -6082,17 +6057,6 @@
     }
   }
 
-  function openAtlasPdfModal() {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
-    const card = el("div", "modal-card", null, modalBackdrop);
-    const head = el("div", "modal-head", null, card);
-    el("h2", "", "Exportar Planos PDF (A1 / Atlas · Demo)", head);
-    const bClose = el("button", "btn-outline", "Cerrar", head);
-    bClose.onclick = closeModal;
-    const body = el("div", "modal-body", null, card);
-    el("div", "", "Vista demostrativa del módulo de impresión A1.", body).style.cssText = "font-size:12px;color:var(--text-secondary);background:var(--bg-muted);padding:10px;border-radius:8px;";
-  }
 
   // =========================================================================
   // 17. DETALLE MT/BT (WMTS) Y EVENTOS DE TECLADO
