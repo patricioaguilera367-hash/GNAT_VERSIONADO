@@ -15,8 +15,34 @@ archivo sólo agrega lo que un agente necesita y no conviene repetir en dos luga
 - **La documentación se verifica contra el código**, no se copia de una sesión anterior. Una
   versión escrita a mano en un README es una contradicción esperando a ocurrir: derivarla o
   quitarla.
+- **Un requisito se cita, no se recuerda.** Todo requisito que entre a `odd/tasks/` lleva el mensaje
+  del humano entre comillas y de dónde salió. Si no hay cita, es interpretación del agente y se
+  escribe como tal: un resumen de sesión, un comentario propio o una tarea vieja **no** son fuente
+  de requisito. Caso que lo motivó: «absorber líneas MT» nació de un resumen escrito por el agente y
+  se presentó como pedido del humano; al pedir la cita, no existía.
 - **Una regla vive en un solo lugar.** Si aparece en dos, una de las dos es una copia que va a
   quedar vieja; la otra la referencia.
+
+## Requerimiento orgánico
+
+Ante un pedido no trivial o ambiguo, y **antes** de implementar, se cierra este ciclo:
+
+1. El humano habla. Su mensaje textual se guarda tal cual, sin corregir ortografía ni recortar.
+2. El agente devuelve una reescritura **numerada** (`S#`) de lo que entendió, y pregunta si es eso.
+3. El humano confirma o corrige. Si corrige, se vuelve al paso 2 con lo nuevo.
+4. El `S#` aprobado queda como el requisito, con la cita de la aprobación y su fecha.
+
+Las tres piezas conviven siempre y ninguna tapa a la otra: la frase del humano, la reescritura
+numerada y la aprobación. Una corrección posterior **supera** el `S#` anterior en vez de borrarlo,
+para que la historia de qué se pidió y qué se entendió no se pierda.
+
+Por qué existe: la reescritura del agente es la parte con pérdida. Si se guarda sola, mañana se
+cita la foto en vez del original — que es exactamente cómo «absorber líneas MT» entró como pedido
+del humano sin serlo.
+
+Cuándo **no** aplica: pedidos triviales y sin ambigüedad («hacé el push», «mostrame el diff»).
+Reescribir todo convierte el protocolo en interrogatorio y el humano deja de leerlo, que es peor
+que no tenerlo.
 
 ## Antes de afirmar que algo está terminado
 
