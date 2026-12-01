@@ -2781,9 +2781,9 @@
       makeChip(label, running, () => onPrefetchClick(false), null,
         prefetch.error || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
       if (!prefetch.running) {
-        makeChip("Mapear toda la red", false, () => {
-          if (w.confirm("Recorre toda la red de GNAT en segundo plano, de a una consulta y cediendo ante lo que hagas. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
-        }, null, `Recorre todos los códigos F0-F9 y FA-FZ. Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}`);
+        makeChip("Mapear todos los postes", false, () => {
+          if (w.confirm("Busca todos los postes de GNAT (solo código y coordenada) en segundo plano, de a una consulta y cediendo ante lo que hagas. No reconstruye conexiones, tramos ni aperturas: eso es aparte. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
+        }, null, `Busca los postes con código F0-F9 y FA-FZ (sin conexiones ni aperturas). Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}`);
       }
     }
   }
