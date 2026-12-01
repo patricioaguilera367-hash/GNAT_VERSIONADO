@@ -61,6 +61,12 @@ if (core) {
   ]);
   check("groupPatchnotes conserva orden (más nueva primero)", Array.isArray(g) && g.length === 2 && JSON.stringify(g[0]).includes("2.0.0") && JSON.stringify(g[1]).includes("1.0.0"), JSON.stringify(g));
   check("groupPatchnotes incluye notas", JSON.stringify(g).includes("b2"));
+  // R15: formas de código aprendidas de lo guardado (primer carácter literal; letras=L<n>, dígitos=D<n>)
+  const sh = core.codeShapes ? core.codeShapes(["FBC1234", "FBC9999", "FAH0001", "FT123", "FBG77", "X-1"]) : null;
+  check("codeShapes agrupa por forma y ordena", JSON.stringify(sh) === JSON.stringify([{ shape: "F+L2+D4", count: 3 }, { shape: "F+L1+D3", count: 1 }, { shape: "F+L2+D2", count: 1 }, { shape: "X+-+D1", count: 1 }]), JSON.stringify(sh));
+  check("codeShapes vacío", JSON.stringify(core.codeShapes ? core.codeShapes([]) : null) === "[]");
+  const rec = core.recoveryLine ? core.recoveryLine(["A", "B", "C"], new Set(["A", "C"])) : null;
+  check("recoveryLine cuenta y nombra los que faltan", JSON.stringify(rec) === JSON.stringify({ found: 2, total: 3, missing: ["B"] }), JSON.stringify(rec));
   const ge = core.groupPatchnotes([]);
   check("groupPatchnotes vacío", Array.isArray(ge) && ge.length === 0);
   check("groupPatchnotes undefined", Array.isArray(core.groupPatchnotes(undefined)) && core.groupPatchnotes(undefined).length === 0);

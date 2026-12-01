@@ -11,8 +11,9 @@
   const SEED_LEN = 4;
   const RETRIES = 3;
   const RETRY_WAIT_MS = 5000;
-  // Raíces de la red completa: F0-F9 y FA-FZ (códigos F + hasta 3 letras + dígitos).
-  const ROOT_SEEDS = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((c) => "F" + c);
+  // Raíces de la red completa: los 36 caracteres iniciales posibles (0-9, A-Z). El árbol adaptativo
+  // abre en letras y dígitos mientras no haya aparecido un dígito (FBC, FAH, FT...).
+  const ROOT_SEEDS = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
 
   const createPrefetchCore = (deps) => {
     const tree = deps.enumerate || window.__C_ENUMERATE_CORE;
@@ -20,6 +21,8 @@
     let stopped = false;
     let running = false;
     let done = 0;
+    const learned = new Set(); // caracteres no dígito vistos tras un dígito; compartido entre árboles
+    const stats = { noGeo: 0, dup: 0, notPole: 0, nonPrefix: 0, learned: [] };
 
     // Acepta strings o pares {code, priority}. Mayor prioridad sale antes; dentro de la misma
     // prioridad se conserva el orden de entrada. Un prefijo repetido toma la mayor prioridad.
@@ -51,7 +54,7 @@
       }
     };
 
-    const report = () => { if (deps.onProgress) deps.onProgress({ saved: done, running, paused }); };
+    const report = () => { if (deps.onProgress) deps.onProgress({ saved: done, running, paused, stats: { ...stats, learned: [...learned] } }); };
 
     const start = async (codes, opts = {}) => {
       if (running) return;
@@ -59,9 +62,10 @@
       const savedCodes = new Set();
       // R14: prefijos ya cerrados (devolvieron menos de SEARCH_LIMIT filas) de corridas anteriores.
       let pending = [];
+      const dirty = new Set(); // prefijos con descartes: no se dan por cerrados
       const closed = new Set(deps.loadClosed ? (await deps.loadClosed()) || [] : []);
       // Solo con la cola de geometrías vacía: un prefijo no se da por cerrado con postes sin guardar.
-      const persistClosed = async () => { if (!pending.length && deps.saveClosed) await deps.saveClosed([...closed]); };
+      const persistClosed = async () => { if (!pending.length && deps.saveClosed) await deps.saveClosed([...closed].filter((p) => !dirty.has(p))); };
       report();
 
       const flush = async () => {
@@ -72,7 +76,7 @@
           const byId = new Map((geos || []).map((g) => [g.id, g.lonlat]));
           for (const r of batch) {
             const ll = byId.get(r.geoId);
-            if (!Array.isArray(ll) || ll.length !== 2 || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) continue;
+            if (!Array.isArray(ll) || ll.length !== 2 || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) { stats.noGeo += 1; dirty.add(r.prefix); continue; }
             await deps.save({ ...r.row, lonlat: [ll[0], ll[1]] });
             done += 1;
           }
@@ -87,7 +91,8 @@
         const seeds = seedsFromCodes(codes);
         if (opts.full) for (const r of ROOT_SEEDS) if (!seeds.includes(r)) seeds.push(r);
         for (const seed of seeds) {
-          const st = tree.newState(opts.full ? { seed, maxQueries: Infinity } : { seed });
+          const st = tree.newState({ seed, adaptive: true, learned, ...(opts.full ? { maxQueries: Infinity } : {}) });
+          let seenNonPrefix = 0;
           for (;;) {
             if (!(await turn())) break;
             const prefix = tree.next(st);
@@ -99,14 +104,17 @@
               catch (e) { if (attempt >= RETRIES) throw e; await deps.sleep(RETRY_WAIT_MS); if (!(await turn())) return; }
             }
             tree.absorb(st, prefix, rows.map((r) => r.code));
+            stats.nonPrefix += st.nonPrefix - seenNonPrefix; seenNonPrefix = st.nonPrefix;
             if (rows.length < tree.SEARCH_LIMIT) closed.add(prefix);
             for (const r of rows) {
               const code = String(r.code || "").toUpperCase();
               const geoId = Number(r.surrogateId || r.objectId);
-              if (r.pole === false || !code || savedCodes.has(code) || !(geoId > 0)) continue;
+              if (r.pole === false) { stats.notPole += 1; continue; }
+              if (savedCodes.has(code)) { stats.dup += 1; continue; }
+              if (!code || !(geoId > 0)) continue;
               savedCodes.add(code);
               if (deps.has && (await deps.has(code))) continue; // R14: ya en caché, sin pedir geometría
-              pending.push({ geoId, row: r });
+              pending.push({ geoId, row: r, prefix });
             }
             if (pending.length >= GEO_BATCH) await flush();
           }
@@ -126,6 +134,7 @@
       pause() { paused = true; report(); },
       resume() { paused = false; report(); },
       stop() { stopped = true; },
+      stats: () => ({ ...stats, learned: [...learned] }),
       isPaused: () => paused,
       isRunning: () => running,
       saved: () => done

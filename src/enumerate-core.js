@@ -20,12 +20,16 @@
   const SEARCH_LIMIT = 40;
 
   const DIGITS = '0123456789';
+  const ALNUM = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-  function newState({ seed, maxLength = 9, maxQueries = 5000, alphabet = DIGITS } = {}) {
+  function newState({ seed, maxLength = 9, maxQueries = 5000, alphabet = DIGITS, adaptive = false, learned = new Set() } = {}) {
     if (!seed) throw new Error('seed prefix is required');
     return {
       seed,
       alphabet,
+      adaptive,
+      learned,
+      nonPrefix: 0,
       maxLength,
       maxQueries,
       queue: [seed],
@@ -36,6 +40,24 @@
       queries: 0,
       stopped: null,
     };
+  }
+
+  /**
+   * Hijos de un prefijo lleno. Fijo: `state.alphabet`. Adaptativo: antes del primer digito (zona
+   * de letras: FBC, FAH, FT...) se abre con 0-9 y A-Z; despues de un digito, con digitos mas los
+   * caracteres que ya aparecieron en los resultados (state.learned, compartido entre arboles).
+   */
+  function childAlphabet(state, prefix, codes) {
+    if (!state.adaptive) return state.alphabet;
+    for (const code of codes) {
+      const c = String(code);
+      if (c.startsWith(prefix) && c.length > prefix.length) {
+        const ch = c[prefix.length];
+        if (!/[0-9]/.test(ch) && /[A-Z0-9]/i.test(ch) && /\d/.test(prefix)) state.learned.add(ch.toUpperCase());
+      }
+    }
+    if (!/\d/.test(prefix)) return ALNUM;
+    return DIGITS + [...state.learned].join('');
   }
 
   /** Next prefix to query, or null when the tree is closed. */
@@ -63,7 +85,10 @@
    * truncated instead of being silently trusted as complete.
    */
   function absorb(state, prefix, codes) {
-    for (const code of codes) state.found.add(code);
+    for (const code of codes) {
+      state.found.add(code);
+      if (!String(code).startsWith(prefix)) state.nonPrefix += 1;
+    }
     const saturated = codes.length >= SEARCH_LIMIT;
     state.saturated.set(prefix, saturated);
 
@@ -72,7 +97,7 @@
       state.truncated.push(prefix);
       return { saturated, drilled: false, truncated: true };
     }
-    for (const digit of state.alphabet) state.queue.push(prefix + digit);
+    for (const ch of childAlphabet(state, prefix, codes)) state.queue.push(prefix + ch);
     return { saturated, drilled: true, truncated: false };
   }
 

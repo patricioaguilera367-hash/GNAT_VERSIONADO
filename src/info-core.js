@@ -56,5 +56,28 @@
     notas: Array.isArray(e?.notas) ? e.notas.map(String) : []
   }));
 
-  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes };
+  // R15 — formas de código: primer carácter literal; el resto, letras=L<n>, dígitos=D<n>, otro = literal.
+  // Sirve para ver qué combinaciones existen de verdad (FBC1234 -> F+L2+D4) en vez de suponerlas.
+  const codeShapes = (codes) => {
+    const counts = new Map();
+    for (const raw of Array.isArray(codes) ? codes : []) {
+      const c = String(raw || "").toUpperCase();
+      if (!c) continue;
+      const rest = c.slice(1).match(/[A-Z]+|\d+|[^A-Z\d]/g) || [];
+      const shape = [c[0], ...rest.map((t) => (/^[A-Z]/.test(t) ? "L" + t.length : /^\d/.test(t) ? "D" + t.length : t))].join("+");
+      counts.set(shape, (counts.get(shape) || 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([shape, count]) => ({ shape, count }))
+      .sort((a, b) => b.count - a.count || (a.shape < b.shape ? -1 : 1));
+  };
+
+  // Prueba de recuperación: de los códigos conocidos, cuántos están en el conjunto guardado.
+  const recoveryLine = (known, have) => {
+    const list = [...new Set((Array.isArray(known) ? known : []).map((c) => String(c || "").toUpperCase()).filter(Boolean))];
+    const missing = list.filter((c) => !have.has(c));
+    return { found: list.length - missing.length, total: list.length, missing };
+  };
+
+  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine };
 })();

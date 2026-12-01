@@ -2579,7 +2579,7 @@
       userBusy: () => userGnatInflight > 0,
       sleep: (ms) => new Promise((r) => w.setTimeout(r, ms)),
       onProgress: (p) => {
-        prefetch.saved = p.saved; prefetch.running = p.running; prefetch.paused = p.paused;
+        prefetch.saved = p.saved; prefetch.running = p.running; prefetch.paused = p.paused; prefetch.stats = p.stats || prefetch.stats;
         const nowMs = Date.now();
         if (!p.running || nowMs - (prefetch.lastNetRefresh || 0) > 5000) { prefetch.lastNetRefresh = nowMs; refreshNetworkCache(); }
         renderFilterChips();
@@ -5349,6 +5349,17 @@
       const est = await w.navigator.storage.estimate();
       usage = est.usage; quota = est.quota;
     } catch (_) {}
+    // R15: qué formas de código hay y si los códigos del proyecto están en la caché.
+    const cachedCodes = networkCache.list.map((r) => r.code);
+    const shapesText = INFO.codeShapes(cachedCodes).slice(0, 12).map((x) => `${x.shape}: ${x.count}`).join(" · ") || "sin datos";
+    let recoveryText = "sin puntos con código";
+    {
+      const known = state.points.map((f) => getPointCode(f)).filter(Boolean);
+      const have = new Set();
+      for (const c of known) { if (await dbGetGnatCache(String(c).toUpperCase())) have.add(String(c).toUpperCase()); }
+      const rec = INFO.recoveryLine(known, have);
+      if (rec.total) recoveryText = `${rec.found} de ${rec.total}` + (rec.missing.length ? ` · faltan: ${rec.missing.slice(0, 8).join(", ")}${rec.missing.length > 8 ? "…" : ""}` : "");
+    }
     const ua = w.navigator.userAgent || "";
     const browser = w.navigator.brave ? "Brave" : /Edg\//.test(ua) ? "Edge" : "Chrome";
     const origin = w.location.origin;
@@ -5378,6 +5389,11 @@
           { label: "Proyecto", value: `${state.projectId} · ${state.projectName} · ${state.points.length} punto(s)` },
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
           { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
+          { label: "Descartes (sin coordenada / repetidos / no postes)", value: prefetch.stats ? `${prefetch.stats.noGeo} / ${prefetch.stats.dup} / ${prefetch.stats.notPole}` : "sin corrida en esta sesión" },
+          { label: "Filas fuera del prefijo (0 = la búsqueda es por prefijo)", value: prefetch.stats ? String(prefetch.stats.nonPrefix) : "sin corrida en esta sesión" },
+          { label: "Caracteres aprendidos tras un dígito", value: prefetch.stats && prefetch.stats.learned.length ? prefetch.stats.learned.join(" ") : "ninguno" },
+          { label: "Recuperación (códigos de tu proyecto en la caché)", value: recoveryText },
+          { label: "Formas de código encontradas", value: shapesText },
           { label: "Prefijos cerrados (continúa donde quedó)", value: String(((await dbGetSetting("prefetch_done_prefixes")) || []).length) }
         ]
       }
