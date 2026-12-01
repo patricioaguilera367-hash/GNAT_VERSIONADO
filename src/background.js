@@ -41,7 +41,7 @@ chrome.action.onClicked.addListener(async (tab) => {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: "MAIN",
-        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/table-core.js", "src/geo-core.js", "src/app.js"]
+        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/table-core.js", "src/geo-core.js", "src/enumerate-core.js", "src/prefetch-core.js", "src/app.js"]
       });
       return;
     }

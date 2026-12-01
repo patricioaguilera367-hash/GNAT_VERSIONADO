@@ -637,7 +637,22 @@
   const EXCLUDE_NON_POLE_REGEX = /\b(medidor|punto de consumo|cliente|acometida|luminaria)\b/i;
   const BT_AP_SPAN_REGEX = /\b(tramo a[eé]reo ap|alumbrado|\bbt\b|baja tensi[oó]n|preensamblado\s+1x)\b/i;
 
-  function gnatRequest(url, params, timeoutMs = 8000) {
+  // R11 — La precarga cede ante el usuario: gnatRequest (vía del usuario) cuenta las
+  // consultas en vuelo y la hora de la última; la precarga usa gnatRequestRaw, que no cuenta.
+  let userGnatInflight = 0;
+  let lastUserGnatAt = 0;
+  async function gnatRequest(url, params, timeoutMs = 8000) {
+    userGnatInflight += 1;
+    lastUserGnatAt = Date.now();
+    try {
+      return await gnatRequestRaw(url, params, timeoutMs);
+    } finally {
+      userGnatInflight -= 1;
+      lastUserGnatAt = Date.now();
+    }
+  }
+
+  function gnatRequestRaw(url, params, timeoutMs = 8000) {
     return new Promise((resolve, reject) => {
       if (!w.Acs?.request || !w.webMap_?.getViewportParams) {
         return reject(new Error("Sesión GNAT no disponible."));
@@ -2499,6 +2514,83 @@
     });
   }
 
+  // R11 — Precarga de postes en segundo plano. Guarda en gnat_catalog con la misma forma
+  // que resolveCodeInGnat (poste simple), de modo que resolver un código precargado cueste 0 consultas.
+  const prefetch = { core: null, saved: 0, running: false, paused: false, error: "" };
+  function getPrefetchCore() {
+    if (prefetch.core) return prefetch.core;
+    prefetch.core = window.__C_PREFETCH_CORE.createPrefetchCore({
+      enumerate: window.__C_ENUMERATE_CORE,
+      now: () => Date.now(),
+      lastUserActivity: () => lastUserGnatAt,
+      userBusy: () => userGnatInflight > 0,
+      sleep: (ms) => new Promise((r) => w.setTimeout(r, ms)),
+      onProgress: (p) => {
+        prefetch.saved = p.saved; prefetch.running = p.running; prefetch.paused = p.paused;
+        renderFilterChips();
+      },
+      search: async (prefix) => {
+        const res = await gnatRequestRaw("svc_wmc.php", w.Ext.apply({
+          action: "textual_search", query: prefix, page: 1, start: 0, limit: window.__C_ENUMERATE_CORE.SEARCH_LIMIT
+        }, w.webMap_.getViewportParams()), 15000);
+        const rows = Array.isArray(res) ? res : (Array.isArray(res?.rows) ? res.rows : []);
+        return rows.map((r) => {
+          const disp = String(r?.display || "").trim();
+          const m = CODE_AT_START.exec(disp);
+          const isPole = Boolean(m) && !parseSpanPair(disp) && !EXCLUDE_NON_POLE_REGEX.test(disp)
+            && POLE_CLASS_REGEX.test(disp) && !(OPENING_DEVICE_REGEX.test(disp) && !POLE_CLASS_REGEX.test(disp));
+          return {
+            code: m ? m[1].toUpperCase() : "",
+            display: disp,
+            objectId: Number(r.object_id),
+            surrogateId: Number(r.surrogate_in_map_id || r.object_id),
+            pole: isPole
+          };
+        });
+      },
+      geo: async (ids) => {
+        const geo = await gnatRequestRaw("svc_wmc.php", w.Ext.apply({
+          action: "get_objects_geojson", object_ids: w.Ext.encode(ids)
+        }, w.webMap_.getViewportParams()), 20000);
+        const feats = Array.isArray(geo?.features) ? geo.features : (geo?.geometry ? [geo] : []);
+        return feats.map((ft, fi) => ({
+          id: Number(ft?.id || ft?.properties?.object_id || ft?.properties?.surrogate_in_map_id || ids[fi] || 0),
+          lonlat: extractPointFromGeoJsonFeature(ft)
+        }));
+      },
+      save: async (r) => {
+        if (await dbGetGnatCache(r.code)) return; // no pisar una entrada ya resuelta (puede traer aparatos/tramos)
+        await dbPutGnatCache({
+          code: r.code,
+          rawCode: r.code,
+          lonlat: r.lonlat,
+          extraCoords: [],
+          display: String(r.display || r.code),
+          protId: mapProtectionFromText(r.display || ""),
+          objectId: Number(r.objectId),
+          surrogateId: Number(r.surrogateId),
+          isOpeningDevice: false,
+          isSsee: SSEE_CLASS_REGEX.test(r.display || ""),
+          devices: [],
+          spans: []
+        });
+      }
+    });
+    return prefetch.core;
+  }
+
+  function onPrefetchClick() {
+    const core = getPrefetchCore();
+    if (prefetch.running && !prefetch.paused) { core.pause(); return; }
+    if (prefetch.running && prefetch.paused) { core.resume(); return; }
+    const codes = state.points.map((f) => getPointCode(f)).filter(Boolean);
+    core.start(codes).catch((e) => {
+      prefetch.error = String(e?.message || e);
+      prefetch.running = false;
+      renderFilterChips();
+    });
+  }
+
   function renderFilterChips() {
     filterChips.replaceChildren();
     const makeChip = (label, isOn, onClick, dotColor = null, title = "") => {
@@ -2620,6 +2712,14 @@
       "Mostrar u ocultar columnas de la tabla"
     );
     cCols.style.fontWeight = "600";
+
+    // R11 — un solo botón Precargar/Pausar con contador de postes; sólo con proyecto cargado.
+    if (state.points.some((f) => getPointCode(f))) {
+      const running = prefetch.running && !prefetch.paused;
+      const label = (running ? "Pausar" : "Precargar") + (prefetch.saved ? ` (${prefetch.saved})` : "");
+      makeChip(label, running, onPrefetchClick, null,
+        prefetch.error || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
+    }
   }
 
   // S20: la selección es siempre un subconjunto de lo visible, igual que en Excel: una
