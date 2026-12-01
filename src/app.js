@@ -2587,7 +2587,7 @@
       search: async (prefix) => {
         const res = await gnatRequestRaw("svc_wmc.php", w.Ext.apply({
           action: "textual_search", query: prefix, page: 1, start: 0, limit: window.__C_ENUMERATE_CORE.SEARCH_LIMIT
-        }, w.webMap_.getViewportParams()), 15000);
+        }, w.webMap_.getViewportParams()), 5000); // R16 S2: tope 5 s (un fallo se difiere, no detiene)
         const rows = Array.isArray(res) ? res : (Array.isArray(res?.rows) ? res.rows : []);
         return rows.map((r) => {
           const disp = String(r?.display || "").trim();
@@ -2606,12 +2606,20 @@
       geo: async (ids) => {
         const geo = await gnatRequestRaw("svc_wmc.php", w.Ext.apply({
           action: "get_objects_geojson", object_ids: w.Ext.encode(ids)
-        }, w.webMap_.getViewportParams()), 20000);
+        }, w.webMap_.getViewportParams()), 10000); // R16 S2: tope 10 s
         const feats = Array.isArray(geo?.features) ? geo.features : (geo?.geometry ? [geo] : []);
         return feats.map((ft, fi) => ({
           id: Number(ft?.id || ft?.properties?.object_id || ft?.properties?.surrogate_in_map_id || ids[fi] || 0),
           lonlat: extractPointFromGeoJsonFeature(ft)
         }));
+      },
+      // R16 S3: la pantalla no se apaga mientras la precarga corre; sin soporte, no hace nada.
+      wakeLock: {
+        acquire: async () => {
+          if (!window.navigator || !window.navigator.wakeLock) return null; // pantalla de ESTA página, no del iframe de GNAT
+          const sentinel = await window.navigator.wakeLock.request("screen");
+          return () => sentinel.release();
+        }
       },
       // R14: prefijos cerrados y códigos ya guardados persisten entre sesiones (almacén settings / gnat_catalog).
       loadClosed: async () => (await dbGetSetting("prefetch_done_prefixes")) || [],
@@ -2636,6 +2644,14 @@
       }
     });
     return prefetch.core;
+  }
+
+  // R16 S4: fase, consultas, cerrados y diferidos para chip e Info.
+  const PREFETCH_PHASES = { proyecto: "proyecto", F: "F (F0-FZ)", otras: "otras iniciales", diferidos: "reintento de diferidos" };
+  function prefetchProgressText() {
+    const st = prefetch.stats;
+    if (!st || !st.phase) return "";
+    return `fase ${PREFETCH_PHASES[st.phase] || st.phase} · ${st.queries} consultas · ${prefetch.closed ?? "?"} prefijos cerrados · ${st.deferred} diferidos`;
   }
 
   function onPrefetchClick(full = false) {
@@ -2779,11 +2795,11 @@
       const total = networkCache.list.length;
       const label = (running ? "Pausar" : "Precargar") + (total || prefetch.saved ? ` (${total}${prefetch.saved ? ` +${prefetch.saved}` : ""})` : "");
       makeChip(label, running, () => onPrefetchClick(false), null,
-        prefetch.error || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
+        prefetch.error || prefetchProgressText() || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
       if (!prefetch.running) {
         makeChip("Mapear todos los postes", false, () => {
           if (w.confirm("Busca todos los postes de GNAT (solo código y coordenada) en segundo plano, de a una consulta y cediendo ante lo que hagas. No reconstruye conexiones, tramos ni aperturas: eso es aparte. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
-        }, null, `Busca los postes con código F0-F9 y FA-FZ (sin conexiones ni aperturas). Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}`);
+        }, null, `Busca los postes con código F0-F9 y FA-FZ (sin conexiones ni aperturas). Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}${prefetch.stats?.phase ? ` · ${prefetchProgressText()}` : ""}`);
       }
     }
   }
@@ -5389,6 +5405,7 @@
           { label: "Proyecto", value: `${state.projectId} · ${state.projectName} · ${state.points.length} punto(s)` },
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
           { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
+          { label: "Fase de la precarga (consultas / diferidos)", value: prefetchProgressText() || "sin corrida en esta sesión" },
           { label: "Descartes (sin coordenada / repetidos / no postes)", value: prefetch.stats ? `${prefetch.stats.noGeo} / ${prefetch.stats.dup} / ${prefetch.stats.notPole}` : "sin corrida en esta sesión" },
           { label: "Filas fuera del prefijo (0 = la búsqueda es por prefijo)", value: prefetch.stats ? String(prefetch.stats.nonPrefix) : "sin corrida en esta sesión" },
           { label: "Caracteres aprendidos tras un dígito", value: prefetch.stats && prefetch.stats.learned.length ? prefetch.stats.learned.join(" ") : "ninguno" },

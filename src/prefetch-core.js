@@ -9,11 +9,16 @@
   const USER_IDLE_MS = 3000;
   const POLL_MS = 500;
   const SEED_LEN = 4;
-  const RETRIES = 3;
-  const RETRY_WAIT_MS = 5000;
-  // Raíces de la red completa: los 36 caracteres iniciales posibles (0-9, A-Z). El árbol adaptativo
-  // abre en letras y dígitos mientras no haya aparecido un dígito (FBC, FAH, FT...).
-  const ROOT_SEEDS = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  // R16: un search/geo que falla NO detiene la corrida; su prefijo va a `diferidos` y se reintenta al
+  // final (DEFER_PASSES pasadas, espera creciente). Solo MAX_CONSECUTIVE_FAILS fallos seguidos detienen.
+  const MAX_CONSECUTIVE_FAILS = 10;
+  const DEFER_PASSES = 2;
+  const DEFER_WAIT_MS = 30000;
+  const ALNUM = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  // R16 S1: raíces de la red completa de DOS caracteres (una consulta de un carácter bloquea al
+  // servidor). Fase "F": F0..FZ. Fase "otras": el resto de iniciales A-Z (sin F) por 0-9A-Z.
+  const ROOTS_F = ALNUM.map((c) => "F" + c);
+  const ROOTS_OTHER = [..."ABCDEGHIJKLMNOPQRSTUVWXYZ"].flatMap((a) => ALNUM.map((c) => a + c));
 
   const createPrefetchCore = (deps) => {
     const tree = deps.enumerate || window.__C_ENUMERATE_CORE;
@@ -22,7 +27,13 @@
     let running = false;
     let done = 0;
     const learned = new Set(); // caracteres no dígito vistos tras un dígito; compartido entre árboles
-    const stats = { noGeo: 0, dup: 0, notPole: 0, nonPrefix: 0, learned: [] };
+    let release = null; // R16 S3: liberador del wakeLock (inyectado, el núcleo no toca DOM)
+    const stats = { noGeo: 0, dup: 0, notPole: 0, nonPrefix: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
+    const acquireLock = async () => {
+      if (release || !deps.wakeLock) return;
+      try { release = (await deps.wakeLock.acquire()) || null; } catch { release = null; }
+    };
+    const releaseLock = () => { const r = release; release = null; if (r) { try { r(); } catch { /* sin efecto */ } } };
 
     // Acepta strings o pares {code, priority}. Mayor prioridad sale antes; dentro de la misma
     // prioridad se conserva el orden de entrada. Un prefijo repetido toma la mayor prioridad.
@@ -64,6 +75,9 @@
       let pending = [];
       const dirty = new Set(); // prefijos con descartes: no se dan por cerrados
       const closed = new Set(deps.loadClosed ? (await deps.loadClosed()) || [] : []);
+      let deferred = []; // R16: prefijos cuya consulta falló; NO se cierran, se reintentan al final
+      let failStreak = 0; let geoStreak = 0;
+      const tooMany = (what, e) => new Error(`${MAX_CONSECUTIVE_FAILS} fallos consecutivos de ${what} (sesión vencida o servidor caído): ${String(e?.message || e)}. Lo avanzado quedó guardado.`);
       // Solo con la cola de geometrías vacía: un prefijo no se da por cerrado con postes sin guardar.
       const persistClosed = async () => { if (!pending.length && deps.saveClosed) await deps.saveClosed([...closed].filter((p) => !dirty.has(p))); };
       report();
@@ -72,7 +86,13 @@
         while (pending.length && !stopped) {
           if (!(await turn())) return;
           const batch = pending.slice(0, GEO_BATCH); // se saca de la cola solo tras guardarlo
-          const geos = await deps.geo(batch.map((r) => r.geoId));
+          let geos;
+          try { geos = await deps.geo(batch.map((r) => r.geoId)); geoStreak = 0; }
+          catch (e) {
+            stats.failed += 1; geoStreak += 1;
+            if (geoStreak >= MAX_CONSECUTIVE_FAILS) throw tooMany("geometría", e);
+            return false; // el lote sigue en la cola (no se cierra nada); se reintenta en el próximo flush
+          }
           const byId = new Map((geos || []).map((g) => [g.id, g.lonlat]));
           for (const r of batch) {
             const ll = byId.get(r.geoId);
@@ -84,45 +104,69 @@
           report();
         }
         await persistClosed();
+        return !pending.length;
+      };
+
+      // Recorre un árbol desde `seed`; devuelve false si se detuvo.
+      const runSeed = async (seed, phase) => {
+        stats.phase = phase;
+        const st = tree.newState({ seed, adaptive: true, learned, ...(opts.full ? { maxQueries: Infinity } : {}) });
+        let seenNonPrefix = 0;
+        for (;;) {
+          if (!(await turn())) return false;
+          const prefix = tree.next(st);
+          if (prefix === null) break;
+          if (closed.has(prefix)) continue; // cerrado antes: sin hijos que abrir, sin consulta
+          let rows;
+          stats.queries += 1;
+          try { rows = (await deps.search(prefix)) || []; failStreak = 0; }
+          catch (e) {
+            stats.failed += 1; failStreak += 1;
+            if (failStreak >= MAX_CONSECUTIVE_FAILS) throw tooMany("búsqueda", e);
+            deferred.push(prefix); stats.deferred = deferred.length; report();
+            continue;
+          }
+          tree.absorb(st, prefix, rows.map((r) => r.code));
+          stats.nonPrefix += st.nonPrefix - seenNonPrefix; seenNonPrefix = st.nonPrefix;
+          if (rows.length < tree.SEARCH_LIMIT) closed.add(prefix);
+          for (const r of rows) {
+            const code = String(r.code || "").toUpperCase();
+            const geoId = Number(r.surrogateId || r.objectId);
+            if (r.pole === false) { stats.notPole += 1; continue; }
+            if (savedCodes.has(code)) { stats.dup += 1; continue; }
+            if (!code || !(geoId > 0)) continue;
+            savedCodes.add(code);
+            if (deps.has && (await deps.has(code))) continue; // R14: ya en caché, sin pedir geometría
+            pending.push({ geoId, row: r, prefix });
+          }
+          if (pending.length >= GEO_BATCH) await flush();
+        }
+        await flush();
+        return !stopped;
       };
 
       try {
-        // Modo red completa: primero lo del proyecto (la zona de trabajo manda), luego todas las raíces.
-        const seeds = seedsFromCodes(codes);
-        if (opts.full) for (const r of ROOT_SEEDS) if (!seeds.includes(r)) seeds.push(r);
-        for (const seed of seeds) {
-          const st = tree.newState({ seed, adaptive: true, learned, ...(opts.full ? { maxQueries: Infinity } : {}) });
-          let seenNonPrefix = 0;
-          for (;;) {
-            if (!(await turn())) break;
-            const prefix = tree.next(st);
-            if (prefix === null) break;
-            if (closed.has(prefix)) continue; // cerrado antes: sin hijos que abrir, sin consulta
-            let rows;
-            for (let attempt = 0; ; attempt += 1) {
-              try { rows = (await deps.search(prefix)) || []; break; }
-              catch (e) { if (attempt >= RETRIES) throw e; await deps.sleep(RETRY_WAIT_MS); if (!(await turn())) return; }
-            }
-            tree.absorb(st, prefix, rows.map((r) => r.code));
-            stats.nonPrefix += st.nonPrefix - seenNonPrefix; seenNonPrefix = st.nonPrefix;
-            if (rows.length < tree.SEARCH_LIMIT) closed.add(prefix);
-            for (const r of rows) {
-              const code = String(r.code || "").toUpperCase();
-              const geoId = Number(r.surrogateId || r.objectId);
-              if (r.pole === false) { stats.notPole += 1; continue; }
-              if (savedCodes.has(code)) { stats.dup += 1; continue; }
-              if (!code || !(geoId > 0)) continue;
-              savedCodes.add(code);
-              if (deps.has && (await deps.has(code))) continue; // R14: ya en caché, sin pedir geometría
-              pending.push({ geoId, row: r, prefix });
-            }
-            if (pending.length >= GEO_BATCH) await flush();
-          }
-          await flush();
-          if (stopped) break;
+        await acquireLock();
+        // Fases: proyecto (zona de trabajo) -> F0..FZ -> otras iniciales. Ninguna raíz de un carácter.
+        const plan = seedsFromCodes(codes).map((seed) => ({ seed, phase: "proyecto" }));
+        if (opts.full) {
+          for (const seed of ROOTS_F) plan.push({ seed, phase: "F" });
+          for (const seed of ROOTS_OTHER) plan.push({ seed, phase: "otras" });
         }
+        for (const { seed, phase } of plan) if (!(await runSeed(seed, phase))) break;
+        // Diferidos: se reintentan al final con espera creciente; los que sigan fallando quedan sin cerrar.
+        for (let pass = 1; pass <= DEFER_PASSES && !stopped && deferred.length; pass += 1) {
+          stats.phase = "diferidos";
+          for (let waited = 0; waited < DEFER_WAIT_MS * pass && !stopped; waited += 5000) await deps.sleep(5000);
+          const batch = deferred; deferred = []; stats.deferred = 0;
+          for (const prefix of batch) { if (!(await runSeed(prefix, "diferidos"))) break; }
+          stats.deferred = deferred.length; report();
+        }
+        // Geometrías que quedaron en cola por fallos: último intento (sin cerrar nada si siguen fallando).
+        for (let n = 0; n < DEFER_PASSES && !stopped && pending.length; n += 1) await flush();
       } finally {
         await persistClosed();
+        releaseLock();
         running = false;
         report();
       }
@@ -131,8 +175,8 @@
     return {
       seedsFromCodes,
       start,
-      pause() { paused = true; report(); },
-      resume() { paused = false; report(); },
+      pause() { paused = true; releaseLock(); report(); },
+      resume() { paused = false; if (running) acquireLock(); report(); },
       stop() { stopped = true; },
       stats: () => ({ ...stats, learned: [...learned] }),
       isPaused: () => paused,

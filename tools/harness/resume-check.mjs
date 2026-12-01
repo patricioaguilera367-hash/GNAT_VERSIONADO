@@ -55,7 +55,9 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
   await core.start(["FZ0001"]).catch(() => {});
   check("con geometria pendiente no persiste cerrados", n, 0);
 }
-// Modo red completa: siembra las 36 raices de un caracter (0-9, A-Z) tras las del proyecto, sin tope de consultas.
+// Modo red completa (R16 S1, corrige el chequeo de R14/S5): las raices ya NO son de un caracter
+// (0,9,A,F,Z): una consulta de un caracter bloquea al servidor (no termina en 6 s y deja una consulta
+// de usuario en timeout). Ahora son F0..FZ (36 de dos caracteres) y luego el resto de iniciales por 0-9A-Z.
 {
   const asked = [];
   const core = w.__C_PREFETCH_CORE.createPrefetchCore({
@@ -64,8 +66,100 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
     geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
   });
   await core.start(["FZ0001"], { full: true });
-  check("red completa consulta raices 0, 9, A, F y Z", ["0", "9", "A", "F", "Z"].every((r) => asked.includes(r)), true);
-  check("red completa: 36 raices + semilla del proyecto", asked.length, 37);
+  const F = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((c) => "F" + c);
+  check("red completa: ninguna consulta de un caracter", asked.filter((p) => p.length < 2), []);
+  check("red completa: F0..FZ (36 de dos caracteres) consultadas, en orden", asked.filter((p) => p.length === 2 && p[0] === "F"), F);
+  check("red completa: F0..FZ van antes que las otras iniciales", asked.indexOf("A0") > asked.indexOf("FZ"), true);
+  check("red completa: otras iniciales A-Z sin F (25 x 36)", asked.filter((p) => p.length === 2 && p[0] !== "F").length, 25 * 36);
+  check("red completa: total = proyecto + 36 + 900", asked.length, 1 + 36 + 900);
+}
+// R16 S2: un search que lanza (timeout) NO detiene la corrida; su prefijo queda diferido y se reintenta al final.
+{
+  const asked = []; let closedStore = []; let failFz01 = 1; const sleeps = [];
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async (ms) => { sleeps.push(ms); },
+    search: async (p) => { asked.push(p); if (p === "FZ01" && failFz01-- > 0) throw new Error("timeout"); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
+  });
+  await core.start(["FZ0001", "FZ0102", "FZ0203"]).catch(() => {});
+  check("un timeout no detiene: se siguen consultando los demas", asked.slice(0, 3), ["FZ00", "FZ01", "FZ02"]);
+  check("el diferido se reintenta al final", asked.slice(3), ["FZ01"]);
+  check("el diferido reintentado con exito se cierra", closedStore.includes("FZ01"), true);
+  check("espera antes de reintentar los diferidos", sleeps.length > 0, true);
+  check("sin diferidos al terminar", core.stats().deferred, 0);
+}
+// Un diferido que sigue fallando: 2 pasadas con espera creciente y NO se marca cerrado (reanudable).
+{
+  const asked = []; let closedStore = []; const sleeps = [];
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async (ms) => { sleeps.push(ms); },
+    search: async (p) => { asked.push(p); if (p === "FZ01") throw new Error("timeout"); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
+  });
+  await core.start(["FZ0001", "FZ0102"]).catch(() => {});
+  check("diferido: 1 intento + 2 pasadas", asked.filter((p) => p === "FZ01").length, 3);
+  check("diferido que sigue fallando no se cierra", closedStore.includes("FZ01"), false);
+  check("lo otro si se cierra", closedStore.includes("FZ00"), true);
+  check("queda contado como diferido", core.stats().deferred, 1);
+  check("espera creciente entre pasadas", sleeps.reduce((x, y) => x + y, 0) > 0 && sleeps.length > 1, true);
+}
+// 10 fallos CONSECUTIVOS detienen con error claro y conservan lo cerrado.
+{
+  let closedStore = []; let n = 0; let err = null;
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async (p) => { n += 1; if (p === "FZ00") return []; throw new Error("sesion vencida"); },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
+  });
+  const seeds = Array.from({ length: 20 }, (_, i) => "FZ" + String(i).padStart(2, "0") + "01");
+  await core.start(seeds).catch((e) => { err = e; });
+  check("10 fallos consecutivos detienen con error", /10 fallos consecutivos/.test(String(err && err.message)), true);
+  check("se detiene tras 11 consultas (1 ok + 10 fallos)", n, 11);
+  check("conserva lo cerrado", closedStore, ["FZ00"]);
+  check("no queda corriendo", core.isRunning(), false);
+}
+// Fallos intercalados con exitos NO acumulan: solo cuentan los consecutivos.
+{
+  let n = 0; let err = null;
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async () => { n += 1; if (n % 2) throw new Error("timeout"); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
+  });
+  const seeds = Array.from({ length: 30 }, (_, i) => "FZ" + String(i).padStart(2, "0") + "01");
+  await core.start(seeds).catch((e) => { err = e; });
+  check("fallos alternados con exitos no detienen", err, null);
+}
+// R16 S3: wakeLock inyectado: se pide al arrancar, se libera al pausar, se vuelve a pedir al reanudar y se libera al terminar.
+{
+  const log = [];
+  let core; let pausedOnce = false;
+  const deps = {
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: () => new Promise((r) => setTimeout(r, 1)),
+    wakeLock: { acquire: async () => { log.push("acquire"); return () => log.push("release"); } },
+    search: async (p) => { if (!pausedOnce) { pausedOnce = true; core.pause(); setTimeout(() => core.resume(), 5); } return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
+  };
+  core = w.__C_PREFETCH_CORE.createPrefetchCore(deps);
+  await core.start(["FZ0001"]).catch(() => {});
+  check("wakeLock: pedir, liberar al pausar, pedir al reanudar, liberar al terminar", log, ["acquire", "release", "acquire", "release"]);
+  // sin soporte (sin deps.wakeLock) o con acquire que falla: no hace nada ni falla
+  const c2 = w.__C_PREFETCH_CORE.createPrefetchCore({ ...deps, wakeLock: { acquire: async () => { throw new Error("NotAllowed"); } }, search: async () => [] });
+  let e2 = null; await c2.start(["FZ0001"]).catch((e) => { e2 = e; });
+  check("wakeLock que falla no rompe la corrida", e2, null);
+  const c3 = w.__C_PREFETCH_CORE.createPrefetchCore({ ...deps, wakeLock: undefined, search: async () => [] });
+  let e3 = null; await c3.start(["FZ0001"]).catch((e) => { e3 = e; });
+  check("sin wakeLock no falla", e3, null);
+}
+// R16 S4: stats expone fase y consultas.
+{
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async () => [], geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
+  });
+  await core.start(["FZ0001"], { full: true }).catch(() => {});
+  const st = core.stats();
+  check("stats: ultima fase y consultas", [st.phase, st.queries], ["otras", 937]);
 }
 // Un fallo de red se reintenta y no aborta la corrida; lo cerrado se conserva.
 {
