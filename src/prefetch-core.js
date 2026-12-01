@@ -53,13 +53,17 @@
       if (running) return;
       running = true; stopped = false; paused = false;
       const savedCodes = new Set();
+      // R14: prefijos ya cerrados (devolvieron menos de SEARCH_LIMIT filas) de corridas anteriores.
       let pending = [];
+      const closed = new Set(deps.loadClosed ? (await deps.loadClosed()) || [] : []);
+      // Solo con la cola de geometrías vacía: un prefijo no se da por cerrado con postes sin guardar.
+      const persistClosed = async () => { if (!pending.length && deps.saveClosed) await deps.saveClosed([...closed]); };
       report();
 
       const flush = async () => {
         while (pending.length && !stopped) {
           if (!(await turn())) return;
-          const batch = pending.splice(0, GEO_BATCH);
+          const batch = pending.slice(0, GEO_BATCH); // se saca de la cola solo tras guardarlo
           const geos = await deps.geo(batch.map((r) => r.geoId));
           const byId = new Map((geos || []).map((g) => [g.id, g.lonlat]));
           for (const r of batch) {
@@ -68,8 +72,10 @@
             await deps.save({ ...r.row, lonlat: [ll[0], ll[1]] });
             done += 1;
           }
+          pending.splice(0, batch.length);
           report();
         }
+        await persistClosed();
       };
 
       try {
@@ -79,13 +85,16 @@
             if (!(await turn())) break;
             const prefix = tree.next(st);
             if (prefix === null) break;
+            if (closed.has(prefix)) continue; // cerrado antes: sin hijos que abrir, sin consulta
             const rows = (await deps.search(prefix)) || [];
             tree.absorb(st, prefix, rows.map((r) => r.code));
+            if (rows.length < tree.SEARCH_LIMIT) closed.add(prefix);
             for (const r of rows) {
               const code = String(r.code || "").toUpperCase();
               const geoId = Number(r.surrogateId || r.objectId);
               if (r.pole === false || !code || savedCodes.has(code) || !(geoId > 0)) continue;
               savedCodes.add(code);
+              if (deps.has && (await deps.has(code))) continue; // R14: ya en caché, sin pedir geometría
               pending.push({ geoId, row: r });
             }
             if (pending.length >= GEO_BATCH) await flush();
@@ -94,6 +103,7 @@
           if (stopped) break;
         }
       } finally {
+        await persistClosed();
         running = false;
         report();
       }

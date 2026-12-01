@@ -42,6 +42,7 @@ const SUITES = [
   { name: "status filter", cmd: ["tools/harness/status-filter-check.mjs", "."] },
   { name: "zone filter", cmd: ["tools/harness/zone-filter-check.mjs", "."] },
   { name: "prefetch", cmd: ["tools/harness/prefetch-check.mjs", "."] },
+  { name: "resume", cmd: ["tools/harness/resume-check.mjs", "."] },
   { name: "network poles", cmd: ["tools/harness/network-poles-check.mjs", "."] },
   { name: "info", cmd: ["tools/harness/info-check.mjs", "."] },
   { name: "dead code", cmd: ["tools/harness/dead-code-check.mjs", "."] },

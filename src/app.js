@@ -2613,6 +2613,10 @@
           lonlat: extractPointFromGeoJsonFeature(ft)
         }));
       },
+      // R14: prefijos cerrados y códigos ya guardados persisten entre sesiones (almacén settings / gnat_catalog).
+      loadClosed: async () => (await dbGetSetting("prefetch_done_prefixes")) || [],
+      saveClosed: async (list) => { await dbSaveSetting("prefetch_done_prefixes", list); prefetch.closed = list.length; },
+      has: async (code) => Boolean(await dbGetGnatCache(code)),
       save: async (r) => {
         if (await dbGetGnatCache(r.code)) return; // no pisar una entrada ya resuelta (puede traer aparatos/tramos)
         await dbPutGnatCache({
@@ -2771,7 +2775,8 @@
     // R11 — un solo botón Precargar/Pausar con contador de postes; sólo con proyecto cargado.
     if (state.points.some((f) => getPointCode(f))) {
       const running = prefetch.running && !prefetch.paused;
-      const label = (running ? "Pausar" : "Precargar") + (prefetch.saved ? ` (${prefetch.saved})` : "");
+      const total = networkCache.list.length;
+      const label = (running ? "Pausar" : "Precargar") + (total || prefetch.saved ? ` (${total}${prefetch.saved ? ` +${prefetch.saved}` : ""})` : "");
       makeChip(label, running, onPrefetchClick, null,
         prefetch.error || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
     }
@@ -3260,7 +3265,10 @@
     }
     // R12: mismo pipeline de búsqueda/filtros que las filas normales (getVisibleNetworkPoles).
     {
-      const NET_TABLE_MAX = 500; // tope de filas de postes de red en la tabla
+      const NET_TABLE_STEP = 500; // filas de postes de red por tramo; «Mostrar más» sube el límite
+      const netKey = state.search + "|" + JSON.stringify([...state.columnFilters.keys()]);
+      if (state.netTableKey !== netKey) { state.netTableKey = netKey; state.netTableLimit = NET_TABLE_STEP; }
+      const NET_TABLE_MAX = state.netTableLimit || NET_TABLE_STEP;
       const allNet = getVisibleNetworkPoles();
       const interNodes = allNet.slice(0, NET_TABLE_MAX);
       if (allNet.length > NET_TABLE_MAX) {
@@ -3268,7 +3276,13 @@
         const tdMore = doc.createElement("td");
         tdMore.colSpan = columns.length;
         tdMore.style.cssText = "padding:4px 8px;font-size:11px;color:#64748B;";
-        tdMore.textContent = `Mostrando ${NET_TABLE_MAX} de ${allNet.length} postes de red: afiná la búsqueda para ver el resto.`;
+        tdMore.textContent = `Mostrando ${NET_TABLE_MAX} de ${allNet.length} postes de red. `;
+        const bMore = el("button", "btn-outline", `Mostrar ${NET_TABLE_STEP} más`, tdMore);
+        bMore.style.cssText = "padding:2px 6px;font-size:10px;margin-right:4px;";
+        bMore.onclick = (ev) => { ev.stopPropagation(); state.netTableLimit = NET_TABLE_MAX + NET_TABLE_STEP; renderTable(); };
+        const bAll = el("button", "btn-outline", "Mostrar todos", tdMore);
+        bAll.style.cssText = "padding:2px 6px;font-size:10px;";
+        bAll.onclick = (ev) => { ev.stopPropagation(); state.netTableLimit = allNet.length; renderTable(); };
         trMore.appendChild(tdMore);
         frag.appendChild(trMore);
       }
@@ -5357,7 +5371,8 @@
         lines: [
           { label: "Proyecto", value: `${state.projectId} · ${state.projectName} · ${state.points.length} punto(s)` },
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
-          { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` }
+          { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
+          { label: "Prefijos cerrados (continúa donde quedó)", value: String(((await dbGetSetting("prefetch_done_prefixes")) || []).length) }
         ]
       }
     ];
