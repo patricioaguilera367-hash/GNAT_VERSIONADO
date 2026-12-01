@@ -9,6 +9,10 @@
   const USER_IDLE_MS = 3000;
   const POLL_MS = 500;
   const SEED_LEN = 4;
+  const RETRIES = 3;
+  const RETRY_WAIT_MS = 5000;
+  // Raíces de la red completa: F0-F9 y FA-FZ (códigos F + hasta 3 letras + dígitos).
+  const ROOT_SEEDS = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"].map((c) => "F" + c);
 
   const createPrefetchCore = (deps) => {
     const tree = deps.enumerate || window.__C_ENUMERATE_CORE;
@@ -49,7 +53,7 @@
 
     const report = () => { if (deps.onProgress) deps.onProgress({ saved: done, running, paused }); };
 
-    const start = async (codes) => {
+    const start = async (codes, opts = {}) => {
       if (running) return;
       running = true; stopped = false; paused = false;
       const savedCodes = new Set();
@@ -79,14 +83,21 @@
       };
 
       try {
-        for (const seed of seedsFromCodes(codes)) {
-          const st = tree.newState({ seed });
+        // Modo red completa: primero lo del proyecto (la zona de trabajo manda), luego todas las raíces.
+        const seeds = seedsFromCodes(codes);
+        if (opts.full) for (const r of ROOT_SEEDS) if (!seeds.includes(r)) seeds.push(r);
+        for (const seed of seeds) {
+          const st = tree.newState(opts.full ? { seed, maxQueries: Infinity } : { seed });
           for (;;) {
             if (!(await turn())) break;
             const prefix = tree.next(st);
             if (prefix === null) break;
             if (closed.has(prefix)) continue; // cerrado antes: sin hijos que abrir, sin consulta
-            const rows = (await deps.search(prefix)) || [];
+            let rows;
+            for (let attempt = 0; ; attempt += 1) {
+              try { rows = (await deps.search(prefix)) || []; break; }
+              catch (e) { if (attempt >= RETRIES) throw e; await deps.sleep(RETRY_WAIT_MS); if (!(await turn())) return; }
+            }
             tree.absorb(st, prefix, rows.map((r) => r.code));
             if (rows.length < tree.SEARCH_LIMIT) closed.add(prefix);
             for (const r of rows) {

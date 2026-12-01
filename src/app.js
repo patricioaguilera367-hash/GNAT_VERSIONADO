@@ -2638,13 +2638,14 @@
     return prefetch.core;
   }
 
-  function onPrefetchClick() {
+  function onPrefetchClick(full = false) {
     const core = getPrefetchCore();
     if (prefetch.running && !prefetch.paused) { core.pause(); return; }
     if (prefetch.running && prefetch.paused) { core.resume(); return; }
     // R12 S4: los puntos de las zonas D/T/F se siembran antes que el resto.
     const codes = window.__C_PREFETCH_CORE.prioritizeCodes(state.points, getPointCode, getPointZoneIds);
-    core.start(codes).catch((e) => {
+    prefetch.full = full;
+    core.start(codes, { full }).catch((e) => {
       prefetch.error = String(e?.message || e);
       prefetch.running = false;
       renderFilterChips();
@@ -2777,8 +2778,13 @@
       const running = prefetch.running && !prefetch.paused;
       const total = networkCache.list.length;
       const label = (running ? "Pausar" : "Precargar") + (total || prefetch.saved ? ` (${total}${prefetch.saved ? ` +${prefetch.saved}` : ""})` : "");
-      makeChip(label, running, onPrefetchClick, null,
+      makeChip(label, running, () => onPrefetchClick(false), null,
         prefetch.error || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
+      if (!prefetch.running) {
+        makeChip("Mapear toda la red", false, () => {
+          if (w.confirm("Recorre toda la red de GNAT en segundo plano, de a una consulta y cediendo ante lo que hagas. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
+        }, null, `Recorre todos los códigos F0-F9 y FA-FZ. Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}`);
+      }
     }
   }
 

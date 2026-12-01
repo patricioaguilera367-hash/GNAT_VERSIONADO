@@ -55,4 +55,28 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
   await core.start(["FZ0001"]).catch(() => {});
   check("con geometria pendiente no persiste cerrados", n, 0);
 }
+// Modo red completa: siembra todas las raices F0-F9 y FA-FZ, y no tiene tope de consultas.
+{
+  const asked = [];
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async (p) => { asked.push(p); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
+  });
+  await core.start(["FZ0001"], { full: true });
+  check("red completa consulta F0, F9, FA y FZ", ["F0", "F9", "FA", "FZ"].every((r) => asked.includes(r)), true);
+  check("red completa: 36 raices + semilla del proyecto", asked.length, 37);
+}
+// Un fallo de red se reintenta y no aborta la corrida; lo cerrado se conserva.
+{
+  let calls = 0; const savedPrefixes = [];
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async () => { calls += 1; if (calls === 1) throw new Error("timeout"); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { savedPrefixes.push(...a); }
+  });
+  await core.start(["FZ0001"]).catch(() => {});
+  check("reintenta tras un fallo", calls, 2);
+  check("cierra el prefijo tras reintentar", savedPrefixes.includes("FZ00"), true);
+}
 done();
