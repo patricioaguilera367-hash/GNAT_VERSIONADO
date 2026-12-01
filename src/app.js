@@ -167,7 +167,7 @@
     dirty: false,
     points: [],             // Array<ol.Feature> (postes y aperturas)
     spans: [],              // Array<{ id, from, to, coords: [[lon,lat],[lon,lat]], display, voltage }> (vectores MT A->B)
-    graphNodes: [],         // Array<{ code, lonlat, coci3f, sseeCode }> (postes intermedios solo visuales, sin ensuciar la tabla)
+    graphNodes: [],         // Array<{ code, lonlat, coci3f, sseeCode }> (postes descubiertos al recorrer; viaja en el proyecto. Lo precargado NUNCA entra acá: ver getNetworkPoles)
     zones: new Map([
       ["D", { id: "D", name: "Zona desconectada (D)", color: ZONE_D_COLOR, customRing: null }],
       ["T", { id: "T", name: "Zona de trabajo (T)", color: "#00C853", customRing: null }],
@@ -212,7 +212,7 @@
     lastSearchMissing: [],  // códigos pegados en el buscador que no están en la tabla
     recentColors: ["#00C853", "#FF6D00", "#DC2626", "#2979FF"],
     syncQueue: { running: false, paused: false, cancelled: false, total: 0, done: 0, items: [] },
-    showIntermediosInTable: false,
+    showNetworkPoles: true, // interruptor propio de «Postes de red» (mapa + tabla); ver selectNetworkPoles en table-core
     selectedIntermedios: new Set(),
     sortBy: "numero",
     sortDir: "asc",
@@ -282,7 +282,8 @@
   // (script clásico cargado antes que app.js). Se inyectan el estado y los helpers que
   // antes cerraban sobre este IIFE y se reciben las funciones listas para usar.
   const {
-    getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible
+    getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible,
+    unionNetworkPoles, selectNetworkPoles
   } = window.__C_TABLE_CORE.createTableCore({
     state,
     isHex,
@@ -403,6 +404,44 @@
         tx.onerror = () => resolve();
       });
     } catch (_) {}
+  }
+
+  async function dbListGnatCache() {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve) => {
+        const req = db.transaction("gnat_catalog", "readonly").objectStore("gnat_catalog").getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => resolve([]);
+      });
+    } catch (_) { return []; }
+  }
+
+  // R12 — Postes de la red = lo descubierto al recorrer (state.graphNodes) + lo precargado
+  // (gnat_catalog). La caché se carga a memoria al correr/terminar la precarga y al cargar
+  // un proyecto; getNetworkPoles NO lee IndexedDB. Es una vista derivada: no escribe en
+  // graphNodes, ni en el JSON del proyecto, ni en el contorno de D, ni en el KMZ (S3).
+  const networkCache = { list: [], version: 0, loading: false, memoKey: "", memoGraph: null, memo: [] };
+  async function refreshNetworkCache() {
+    if (networkCache.loading) return;
+    networkCache.loading = true;
+    try {
+      const rows = await dbListGnatCache();
+      networkCache.list = rows.filter((r) => r && !r.isOpeningDevice && Array.isArray(r.lonlat))
+        .map((r) => ({ code: r.code, lonlat: r.lonlat, sseeCode: "", coci3f: "" }));
+      networkCache.version += 1;
+    } finally { networkCache.loading = false; }
+    refreshAll();
+  }
+  function getNetworkPoles() {
+    const codes = state.points.map((p) => getPointCode(p).toUpperCase());
+    const key = networkCache.version + "|" + state.graphNodes.length + "|" + codes.join(",");
+    if (networkCache.memoKey !== key || networkCache.memoGraph !== state.graphNodes) {
+      networkCache.memo = unionNetworkPoles(state.graphNodes, networkCache.list, codes);
+      networkCache.memoKey = key;
+      networkCache.memoGraph = state.graphNodes;
+    }
+    return networkCache.memo;
   }
 
   async function dbPutProject(proj) {
@@ -1334,7 +1373,11 @@
   // =========================================================================
   // 8. CAPAS OPENLAYERS: PUNTOS, VECTORES MT (A->B), POLÍGONOS EDITABLES D/T/F
   // =========================================================================
-  function getFilteredPoints() {
+  function getFilteredPoints() { return filterRows(state.points, true); }
+
+  // Un solo pipeline de búsqueda + filtros de columna para filas de la tabla y postes de red.
+  // "track" sólo lo usa la tabla de trabajo (actualiza lastSearchMissing).
+  function filterRows(rows, track) {
     const rawQ = state.search.trim();
     const tokens = rawQ ? rawQ.split(/[\s,;|\t\r\n]+/).map(s => s.trim()).filter(Boolean) : [];
     const isMultiToken = tokens.length >= 2;
@@ -1351,6 +1394,7 @@
       const tF = state.autoPrefixF && /^\d+$/.test(t) ? "f" + t : t;
       const supId = getSupId(f);
       const supObj = state.supervisors.get(supId) || {};
+      const net = f.get("tipo") === "INTERMEDIO"; // poste de red: sin estado ni supervisor
       const haystack = [
         f.get("numero"),
         getPointCode(f),
@@ -1358,15 +1402,17 @@
         getPointZoneIds(f).join(" "),
         f.get("tipoEquipo"),
         f.get("rolPT"),
-        state.statuses.get(f.get("estadoEjec") || "pendiente")?.name,
-        supObj.name,
-        supObj.initials,
-        supId
+        ...(net ? [f.get("sseeCode")] : [
+          state.statuses.get(f.get("estadoEjec") || "pendiente")?.name,
+          supObj.name,
+          supObj.initials,
+          supId
+        ])
       ].map(fold).join(" ");
       return haystack.includes(t) || (tF !== t && haystack.includes(tF));
     };
 
-    const out = state.points.filter(f => {
+    const out = rows.filter(f => {
       if (tokens.length > 0) {
         let anyHit = false;
         for (const tok of tokens) {
@@ -1382,10 +1428,17 @@
       return true;
     });
 
-    state.lastSearchMissing = isMultiToken
-      ? [...new Set(tokens.map(t => t.toUpperCase()).filter(t => !matchedTokens.has(t)))]
-      : [];
+    if (track) {
+      state.lastSearchMissing = isMultiToken
+        ? [...new Set(tokens.map(t => t.toUpperCase()).filter(t => !matchedTokens.has(t)))]
+        : [];
+    }
     return out;
+  }
+
+  // Postes de red visibles: interruptor propio + el mismo pipeline de filtros/búsqueda.
+  function getVisibleNetworkPoles() {
+    return selectNetworkPoles(getNetworkPoles(), state.showNetworkPoles, (rows) => filterRows(rows, false));
   }
 
   function pointStyleFn(f, resolution) {
@@ -1694,9 +1747,11 @@
     }
 
     // 2. Vectores de tramos MT (A->B) descubiertos en GNAT
-    if (state.showSpans && state.spans.length > 0 && ol.geom?.LineString) {
+    const NET_MAP_MAX = 5000; // tope de dibujo de postes de red por repintado
+    const netPoles = !state.hidePoles && ol.geom?.LineString ? getVisibleNetworkPoles().slice(0, NET_MAP_MAX) : [];
+    if (ol.geom?.LineString && ((state.showSpans && state.spans.length > 0) || netPoles.length > 0)) {
       const spanFeats = [];
-      for (const sp of state.spans) {
+      for (const sp of (state.showSpans ? state.spans : [])) {
         if (!Array.isArray(sp.coords) || sp.coords.length < 2) continue;
         const mapCoords = sp.coords.map(c => ol.proj.fromLonLat([Number(c[0]), Number(c[1])], proj));
         const sf = new ol.Feature({ geometry: new ol.geom.LineString(mapCoords), spanLabel: sp.display || `${sp.from}-${sp.to}` });
@@ -1719,10 +1774,8 @@
         });
         spanFeats.push(sf);
       }
-      if (!state.hidePoles && Array.isArray(state.graphNodes)) {
-        const ptCodes = new Set(state.points.map(p => getPointCode(p).toUpperCase()));
-        for (const gn of state.graphNodes) {
-          if (!Array.isArray(gn.lonlat) || ptCodes.has(gn.code)) continue;
+      if (netPoles.length) {
+        for (const gn of netPoles) {
           const nf = new ol.Feature({ geometry: new ol.geom.Point(ol.proj.fromLonLat(gn.lonlat, proj)) });
           nf.setStyle(new ol.style.Style({
             image: new ol.style.Circle({
@@ -2527,6 +2580,8 @@
       sleep: (ms) => new Promise((r) => w.setTimeout(r, ms)),
       onProgress: (p) => {
         prefetch.saved = p.saved; prefetch.running = p.running; prefetch.paused = p.paused;
+        const nowMs = Date.now();
+        if (!p.running || nowMs - (prefetch.lastNetRefresh || 0) > 5000) { prefetch.lastNetRefresh = nowMs; refreshNetworkCache(); }
         renderFilterChips();
       },
       search: async (prefix) => {
@@ -2583,7 +2638,8 @@
     const core = getPrefetchCore();
     if (prefetch.running && !prefetch.paused) { core.pause(); return; }
     if (prefetch.running && prefetch.paused) { core.resume(); return; }
-    const codes = state.points.map((f) => getPointCode(f)).filter(Boolean);
+    // R12 S4: los puntos de las zonas D/T/F se siembran antes que el resto.
+    const codes = window.__C_PREFETCH_CORE.prioritizeCodes(state.points, getPointCode, getPointZoneIds);
     core.start(codes).catch((e) => {
       prefetch.error = String(e?.message || e);
       prefetch.running = false;
@@ -2669,14 +2725,13 @@
       makeChip(`▲ Remates (${remateCount})`, typeOn("REMATE"), () => toggleTypeChip("REMATE"), "#7C3AED", "Combinable con otros filtros");
     }
 
-    if (Array.isArray(state.graphNodes) && state.graphNodes.length > 0) {
-      const ptSet = new Set(state.points.map(p => getPointCode(p).toUpperCase()));
-      const interCount = state.graphNodes.filter(g => !ptSet.has(g.code)).length;
-      if (interCount > 0) {
-        makeChip(`Interm. (${interCount})`, state.showIntermediosInTable, () => {
-          state.showIntermediosInTable = !state.showIntermediosInTable;
+    {
+      const netCount = getNetworkPoles().length;
+      if (netCount > 0) {
+        makeChip(`Postes de red (${netCount})`, state.showNetworkPoles, () => {
+          state.showNetworkPoles = !state.showNetworkPoles;
           refreshAll();
-        }, "#64748B", "Mostrar u ocultar los postes grises intermedios en la tabla");
+        }, "#64748B", "Postes de la red (recorrido + precarga) que no están en la tabla. Interruptor propio: con un filtro de tipo activo que no incluya intermedios, se ocultan.");
       }
     }
 
@@ -3203,10 +3258,20 @@
       };
       frag.appendChild(tr);
     }
-    if (state.showIntermediosInTable && Array.isArray(state.graphNodes) && state.graphNodes.length > 0) {
-      const ptSet = new Set(state.points.map(p => getPointCode(p).toUpperCase()));
-      const q = state.search.trim().toLocaleLowerCase("es");
-      const interNodes = state.graphNodes.filter(gn => !ptSet.has(gn.code) && (!q || gn.code.toLocaleLowerCase("es").includes(q) || (gn.sseeCode || "").toLocaleLowerCase("es").includes(q)));
+    // R12: mismo pipeline de búsqueda/filtros que las filas normales (getVisibleNetworkPoles).
+    {
+      const NET_TABLE_MAX = 500; // tope de filas de postes de red en la tabla
+      const allNet = getVisibleNetworkPoles();
+      const interNodes = allNet.slice(0, NET_TABLE_MAX);
+      if (allNet.length > NET_TABLE_MAX) {
+        const trMore = doc.createElement("tr");
+        const tdMore = doc.createElement("td");
+        tdMore.colSpan = columns.length;
+        tdMore.style.cssText = "padding:4px 8px;font-size:11px;color:#64748B;";
+        tdMore.textContent = `Mostrando ${NET_TABLE_MAX} de ${allNet.length} postes de red: afiná la búsqueda para ver el resto.`;
+        trMore.appendChild(tdMore);
+        frag.appendChild(trMore);
+      }
       if (interNodes.length > 0) {
         const trBar = doc.createElement("tr");
         trBar.style.background = "#EEF2FF";
@@ -3216,7 +3281,7 @@
         const barWrap = el("div", "", null, tdBar);
         barWrap.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;";
         const allInterSel = interNodes.every(gn => state.selectedIntermedios.has(gn.code));
-        const bSelAllInter = el("button", "btn-outline", allInterSel ? "Desmarcar intermedios" : `Marcar ${interNodes.length} intermedios`, barWrap);
+        const bSelAllInter = el("button", "btn-outline", allInterSel ? "Desmarcar postes de red" : `Marcar ${interNodes.length} postes de red`, barWrap);
         bSelAllInter.style.cssText = "padding:2px 6px;font-size:10px;white-space:nowrap;";
         bSelAllInter.onclick = (ev) => {
           ev.stopPropagation();
@@ -3273,7 +3338,7 @@
         tdCode.appendChild(sp);
         const ib = doc.createElement("span");
         ib.className = "inter-badge";
-        ib.textContent = "Intermedio";
+        ib.textContent = gn.origen === "precarga" ? "Precarga" : "Intermedio";
         tdCode.appendChild(ib);
         if (gn.sseeCode) {
           const sb = doc.createElement("span");
@@ -4731,6 +4796,7 @@
     }
     state.spans = Array.isArray(data.spans) ? data.spans : [];
     state.graphNodes = Array.isArray(data.graphNodes) ? data.graphNodes : [];
+    refreshNetworkCache();
 
     const feats = (data.registros || []).map(r => {
       const sid = r.supervisorId || LEGACY_COLOR_TO_SUP[r.supervisorColor] || "default";

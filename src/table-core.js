@@ -95,6 +95,8 @@
     // y el filtro de columna leen de acá, así el filtro jamás puede discrepar de lo que la
     // celda enseña. Devuelve una lista porque una columna como Zona puede traer varios.
     const columnValues = (f, colId) => {
+      // Un poste de red no tiene supervisor ni estado de ejecución: vacío, no un valor inventado.
+      if ((colId === "sup" || colId === "estado") && f.get("tipo") === "INTERMEDIO") return [""];
       switch (colId) {
         case "numero": return [String(f.get("rolPT") || f.get("numero") || "")];
         case "codigo": return [getPointCode(f)];
@@ -102,6 +104,7 @@
         // Columna virtual (sin encabezado): el tipo de elemento. Un remate es también un
         // punto, así que trae dos valores y el chip «Postes» lo incluye sin regla aparte.
         case "tipo": {
+          if (f.get("tipo") === "INTERMEDIO") return ["INTERMEDIO"]; // poste de red (R12)
           if ((f.get("tipo") || "PUNTO") === "APERTURA") return ["APERTURA"];
           return f.get("esRemate") ? ["REMATE", "PUNTO"] : ["PUNTO"];
         }
@@ -152,7 +155,43 @@
       return allKeys.every((k) => next.has(k)) ? null : next;
     }
 
-    return { getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible };
+    // R12 — Postes de la red: lo descubierto al recorrer (graphNodes) + lo precargado
+    // (gnat_catalog) son UN concepto en la vista. Funciones puras: no mutan sus entradas ni
+    // escriben en el proyecto (graphNodes sigue siendo sólo lo del recorrido).
+    // Unión por código; el recorrido gana un duplicado; se excluyen los códigos que ya son
+    // filas de la tabla de trabajo (`pointCodes`, en mayúsculas).
+    const unionNetworkPoles = (graphNodes, cached, pointCodes) => {
+      const taken = new Set([...(pointCodes || [])].map((c) => String(c).toUpperCase()));
+      const out = [];
+      const add = (n, origen) => {
+        const code = String((n && n.code) || "").toUpperCase();
+        const ll = n && n.lonlat;
+        if (!code || taken.has(code) || !Array.isArray(ll) || ll.length !== 2 || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) return;
+        taken.add(code);
+        out.push({ code, lonlat: [ll[0], ll[1]], coci3f: n.coci3f || "", sseeCode: n.sseeCode || "", origen });
+      };
+      for (const n of graphNodes || []) add(n, "recorrido");
+      for (const n of cached || []) add(n, "precarga");
+      return out;
+    };
+
+    // Objeto liviano con la interfaz get(k) de una fila: así columnValues /
+    // matchesColumnFilters / el buscador lo tratan como a cualquier otra fila.
+    const networkPoleRow = (p) => {
+      const props = { tipo: "INTERMEDIO", esIntermedio: true, codigo: p.code, numero: "", sseeCode: p.sseeCode, gnatMeta: { coci3f: p.coci3f }, origen: p.origen };
+      return { get: (k) => props[k], pole: p };
+    };
+
+    // Regla (R12 S2): el chip «Postes de red» es un interruptor PROPIO. Apagado, no se ve
+    // ninguno. Encendido, pasan por el mismo pipeline de filtros que cualquier fila
+    // (`filterRows` recibe filas y devuelve las que pasan) con tipo = INTERMEDIO: un filtro de
+    // tipo que no lista INTERMEDIO los oculta; jamás los muestra por accidente.
+    const selectNetworkPoles = (poles, show, filterRows) => {
+      if (!show) return [];
+      return filterRows(poles.map(networkPoleRow)).map((r) => r.pole);
+    };
+
+    return { unionNetworkPoles, networkPoleRow, selectNetworkPoles, getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible };
   };
 
   window.__C_TABLE_CORE = { createTableCore };

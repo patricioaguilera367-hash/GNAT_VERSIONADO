@@ -17,18 +17,24 @@
     let running = false;
     let done = 0;
 
+    // Acepta strings o pares {code, priority}. Mayor prioridad sale antes; dentro de la misma
+    // prioridad se conserva el orden de entrada. Un prefijo repetido toma la mayor prioridad.
     const seedsFromCodes = (codes) => {
-      const out = [];
-      const seen = new Set();
+      const best = new Map(); // seed -> { priority, order }
+      let order = 0;
       for (const c of codes || []) {
-        const code = String(c || "").trim().toUpperCase();
+        const isPair = c && typeof c === "object";
+        const code = String((isPair ? c.code : c) || "").trim().toUpperCase();
         if (code.length < SEED_LEN) continue;
+        const priority = isPair ? Number(c.priority) || 0 : 0;
         const seed = code.slice(0, SEED_LEN);
-        if (seen.has(seed)) continue;
-        seen.add(seed);
-        out.push(seed);
+        const cur = best.get(seed);
+        if (!cur) best.set(seed, { priority, order: order++ });
+        else if (priority > cur.priority) cur.priority = priority;
       }
-      return out;
+      return [...best.entries()]
+        .sort((a, b) => b[1].priority - a[1].priority || a[1].order - b[1].order)
+        .map(([seed]) => seed);
     };
 
     // Puerta única antes de CADA consulta: espera mientras esté en pausa, el usuario
@@ -105,5 +111,12 @@
     };
   };
 
-  window.__C_PREFETCH_CORE = { createPrefetchCore };
+  // R12 S4 — la zona de trabajo manda: los puntos de las zonas D/T/F se siembran primero.
+  // `zoneIdsOf` es el predicado de zona del punto (getPointZoneIds), inyectado: sin segunda copia.
+  const WORK_ZONES = ["D", "T", "F"];
+  const prioritizeCodes = (points, getCode, zoneIdsOf) => (points || [])
+    .map((f) => ({ code: String(getCode(f) || ""), priority: zoneIdsOf(f).some((z) => WORK_ZONES.includes(z)) ? 1 : 0 }))
+    .filter((i) => i.code);
+
+  window.__C_PREFETCH_CORE = { createPrefetchCore, prioritizeCodes };
 })();
