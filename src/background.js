@@ -38,10 +38,17 @@ chrome.action.onClicked.addListener(async (tab) => {
       return;
     }
     if (state?.status === "ready") {
+      // La versión sale del manifest (único dueño); se inyecta antes que los scripts.
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: "MAIN",
-        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/table-core.js", "src/geo-core.js", "src/enumerate-core.js", "src/prefetch-core.js", "src/app.js"]
+        func: (version) => { window.__C_VERSION = version; },
+        args: [chrome.runtime.getManifest().version]
+      });
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        world: "MAIN",
+        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/table-core.js", "src/geo-core.js", "src/enumerate-core.js", "src/prefetch-core.js", "src/info-core.js", "src/patchnotes.js", "src/app.js"]
       });
       return;
     }

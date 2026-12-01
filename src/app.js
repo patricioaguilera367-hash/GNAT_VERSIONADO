@@ -4155,6 +4155,8 @@
       el("div", "pop-sep", null, pop);
       addMenuBtn(pop, "users", "Equipo / Supervisores (CC, TL, RD, JB)...", () => { closePopover(); openSupervisorsModal(); });
       addMenuBtn(pop, "undo", `Deshacer último cambio (Ctrl+Z)${state.undoStack.length ? ` · ${state.undoStack.length}` : ""}`, () => { closePopover(); performUndo(); }, { disabled: state.undoStack.length === 0 });
+      el("div", "pop-sep", null, pop);
+      addMenuBtn(pop, "", "Info (versión, almacenamiento, notas)...", () => { closePopover(); openInfoModal(); });
     });
   };
 
@@ -5295,6 +5297,100 @@
     state.undoStack = [];
     closeModal();
     showToast("Proyecto nuevo en blanco");
+  }
+
+  // R13 — Pantalla «Info». Mismo modal que el resto (modalBackdrop); lo que se pinta lo arma
+  // window.__C_INFO_CORE (puro). La versión sale del manifest vía window.__C_VERSION (background.js).
+  async function openInfoModal() {
+    modalBackdrop.replaceChildren();
+    modalBackdrop.classList.remove("hidden");
+    const card = el("div", "modal-card", null, modalBackdrop);
+    const head = el("div", "modal-head", null, card);
+    el("h2", "", "Info · Centrality Local", head);
+    const bCopy = el("button", "btn-outline", "Copiar", head);
+    const bClose = el("button", "btn-outline", "Cerrar", head);
+    bClose.onclick = closeModal;
+    const body = el("div", "modal-body", null, card);
+    el("div", "", "Leyendo almacenamiento…", body);
+
+    const INFO = window.__C_INFO_CORE;
+    const stores = {};
+    for (const name of ["projects", "settings", "gnat_catalog"]) stores[name] = "?";
+    try {
+      const db = await openDB();
+      await Promise.all(Object.keys(stores).map((name) => new Promise((resolve) => {
+        const req = db.transaction(name, "readonly").objectStore(name).count();
+        req.onsuccess = () => { stores[name] = req.result; resolve(); };
+        req.onerror = () => resolve();
+      })));
+    } catch (_) {}
+    let usage = null, quota = null;
+    try {
+      const est = await w.navigator.storage.estimate();
+      usage = est.usage; quota = est.quota;
+    } catch (_) {}
+    const ua = w.navigator.userAgent || "";
+    const browser = w.navigator.brave ? "Brave" : /Edg\//.test(ua) ? "Edge" : "Chrome";
+    const origin = w.location.origin;
+
+    const sections = [
+      { title: "Versión", lines: [{ label: "Versión", value: window.__C_VERSION || "desconocida" }] },
+      {
+        title: "Almacenamiento (IndexedDB)",
+        lines: [
+          ...INFO.describeStorage({ dbName: DB_NAME, dbVersion: DB_VERSION, stores, usage, quota, origin }),
+          { label: "Navegador", value: browser },
+          { label: "Ruta habitual", value: INFO.idbLocationHint(origin, browser) },
+          { label: "Nota", value: "ruta habitual según el navegador; la extensión no puede leer el perfil" }
+        ]
+      },
+      {
+        title: "Respaldo y exportaciones",
+        lines: [
+          { label: "Carpeta de respaldo", value: state.backupDirHandle?.name || "ninguna" },
+          { label: "Archivo de respaldo", value: backupFileName(state.projectId) },
+          { label: "KMZ / CSV / JSON", value: "van a la carpeta de descargas del navegador" }
+        ]
+      },
+      {
+        title: "Proyecto y caché",
+        lines: [
+          { label: "Proyecto", value: `${state.projectId} · ${state.projectName} · ${state.points.length} punto(s)` },
+          { label: "Postes en caché global", value: String(stores.gnat_catalog) },
+          { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` }
+        ]
+      }
+    ];
+    const notes = INFO.groupPatchnotes(window.__C_PATCHNOTES || []);
+
+    const plain = [];
+    body.replaceChildren();
+    for (const sec of sections) {
+      el("div", "pop-title", sec.title, body);
+      plain.push(sec.title);
+      for (const l of sec.lines) {
+        const row = el("div", "", null, body);
+        row.style.cssText = "font-size:12px;margin:2px 0;word-break:break-all;";
+        el("strong", "", l.label + ": ", row);
+        row.append(l.value);
+        plain.push(`  ${l.label}: ${l.value}`);
+      }
+    }
+    el("div", "pop-title", "Notas de versión", body);
+    plain.push("Notas de versión");
+    if (!notes.length) { el("div", "", "Sin notas registradas.", body).style.fontSize = "12px"; plain.push("  Sin notas registradas."); }
+    for (const n of notes) {
+      el("strong", "", `v${n.version} · ${n.fecha}`, body).style.cssText = "display:block;font-size:12px;margin-top:6px;";
+      plain.push(`  v${n.version} · ${n.fecha}`);
+      for (const t of n.notas) {
+        el("div", "", "• " + t, body).style.cssText = "font-size:12px;margin-left:10px;";
+        plain.push(`    - ${t}`);
+      }
+    }
+    bCopy.onclick = async () => {
+      try { await navigator.clipboard.writeText(plain.join("\n")); showToast("Info copiada al portapapeles."); }
+      catch (_) { showToast("No se pudo copiar.", true); }
+    };
   }
 
   async function openStartModal() {
