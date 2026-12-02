@@ -111,7 +111,7 @@
     { id: "check", label: "", width: "30px" },
     // El rótulo es "N°": «Rol» era la PK que se solapó con la numeración y sólo ensuciaba
     // el encabezado. El valor sigue siendo el mismo (rolPT cuando existe, si no el número).
-    { id: "numero", label: "N°", width: "56px", sortKey: "numero" },
+    { id: "numero", label: "N°", width: "56px", sortKey: "numero", numeric: true },
     { id: "codigo", label: "Código", width: "", sortKey: "codigo" },
     { id: "zona", label: "Zona", width: "88px", sortKey: "zona" },
     // 60px porque el encabezado lleva dos marcas (orden y filtro) y "Sup.▴" se partía:
@@ -119,8 +119,8 @@
     { id: "sup", label: "Sup.", width: "60px", sortKey: "sup", requiresMultiSup: true },
     { id: "estado", label: "Estado", width: "112px", sortKey: "estado", hiddenByDefault: true },
     { id: "equipo", label: "Equipo", width: "132px", sortKey: "equipo", hiddenByDefault: true },
-    { id: "dist", label: "Dist.", width: "68px", sortKey: "dist", hiddenByDefault: true },
-    { id: "coci", label: "COCI_3F", width: "84px", sortKey: "coci", hiddenByDefault: true }
+    { id: "dist", label: "Dist.", width: "68px", sortKey: "dist", hiddenByDefault: true, numeric: true },
+    { id: "coci", label: "COCI_3F", width: "84px", sortKey: "coci", hiddenByDefault: true, numeric: true }
   ];
   const defaultHiddenColumns = () => TABLE_COLUMNS.filter(c => c.hiddenByDefault).map(c => c.id);
   // S19: la tabla no comprime una columna por debajo de lo legible. Si al revelar
@@ -2988,7 +2988,7 @@
     const trh = el("tr", "", null, thead);
     let checkAll = null;
     for (const col of columns) {
-      const th = el("th", "", null, trh);
+      const th = el("th", col.numeric ? "num-col" : "", null, trh);
       if (col.id === "check") {
         checkAll = el("input", "", null, th);
         continue;
@@ -3221,14 +3221,15 @@
       const sseeTxt = String(f.get("sseeCode") || "").trim();
       const obsArr = Array.isArray(f.get("observaciones")) ? f.get("observaciones") : [];
       const custCol = String(f.get("colorPersonalizado") || "").trim();
-      if (sseeTxt || obsArr.length > 0 || isHex(custCol)) {
+      // En compacta la S/E ya la dice el resumen de abajo: repetirla era el «SSEE SSEE …».
+      if ((sseeTxt && !state.compactTable) || obsArr.length > 0 || isHex(custCol)) {
         const sub = doc.createElement("div");
         sub.className = "meta-sub-row";
-        if (sseeTxt) {
+        if (sseeTxt && !state.compactTable) {
           const sEl = doc.createElement("span");
           sEl.className = "code-mono";
-          sEl.style.fontSize = "10px";
           sEl.textContent = sseeTxt;
+          sEl.title = sseeTxt;
           sub.appendChild(sEl);
         }
         if (obsArr.length > 0) {
@@ -3280,7 +3281,7 @@
         tdZ.appendChild(zWrap);
       } else {
         tdZ.textContent = "—";
-        tdZ.style.color = "#94A3B8";
+        tdZ.style.color = "#64748B";
       }
 
       let tdS = null;
@@ -3342,7 +3343,10 @@
       const cellById = { check: tdCb, numero: tdN, codigo: tdCode, zona: tdZ, sup: tdS, estado: tdEstado, equipo: tdEquipo, dist: tdDist, coci: tdCoci };
       for (const col of columns) {
         const cell = cellById[col.id];
-        if (cell) tr.appendChild(cell);
+        if (!cell) continue;
+        // Texto que la celda puede recortar con «…»: el valor completo queda en el title.
+        if (!cell.title && cell.textContent.trim()) cell.title = cell.textContent.trim();
+        tr.appendChild(cell);
       }
 
       // S24: el clic selecciona y NO mueve el mapa. Antes cada clic arrastraba la vista.
@@ -3473,6 +3477,7 @@
         sp.textContent = gn.code;
         sp.style.fontWeight = "600";
         sp.style.color = "#475569";
+        sp.title = gn.code;
         tdCode.appendChild(sp);
         const ib = doc.createElement("span");
         ib.className = "inter-badge";

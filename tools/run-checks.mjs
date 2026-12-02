@@ -49,7 +49,8 @@ const SUITES = [
   { name: "dead code", cmd: ["tools/harness/dead-code-check.mjs", "."] },
   { name: "poly vertex", cmd: ["tools/harness/poly-vertex-check.mjs"] },
   { name: "clear color", cmd: ["tools/harness/clear-color-check.mjs", "."] },
-  { name: "drawer width", cmd: ["tools/harness/drawer-width-check.mjs", "."] }
+  { name: "drawer width", cmd: ["tools/harness/drawer-width-check.mjs", "."] },
+  { name: "table format", cmd: ["tools/harness/table-format-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {

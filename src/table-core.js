@@ -48,12 +48,18 @@
 
     // S25: el resumen del punto en una línea. Lo usan la nube del renglón y la columna de
     // código en vista compacta: es el mismo texto, definido una sola vez.
+    // El código de S/E se guarda con su prefijo («SSEE F51742»); acá se rotula UNA vez, tenga
+    // o no el prefijo. Anteponerlo a ciegas daba «SSEE SSEE F51742».
+    const sseeLabel = (code) => {
+      const bare = String(code || "").replace(/^\s*SSEE\s+/i, "").trim();
+      return bare ? `SSEE ${bare}` : "";
+    };
     const compactSummary = (f) => {
       const zs = getPointZoneIds(f);
       const supObj = state.supervisors.get(getSupId(f)) || {};
       const stObj = state.statuses.get(f.get("estadoEjec") || "pendiente");
       return [
-        f.get("sseeCode") ? `SSEE ${f.get("sseeCode")}` : "",
+        sseeLabel(f.get("sseeCode")),
         zs.length ? zs.join(" · ") : "",
         supObj.initials || "",
         stObj ? stObj.name : ""
