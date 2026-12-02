@@ -13,6 +13,9 @@
   // final (DEFER_PASSES pasadas, espera creciente). Solo MAX_CONSECUTIVE_FAILS fallos seguidos detienen.
   const MAX_CONSECUTIVE_FAILS = 10;
   const DEFER_PASSES = 2;
+  // R20: al llegar a MAX_CONSECUTIVE_FAILS no se detiene: pausa larga y reintento. Solo se detiene si agota
+  // todas las pausas (~1 h 5 min) sin ningún éxito entre medio.
+  const COOLDOWN_S = [60, 120, 300, 300, 600, 600, 900, 900];
   const DEFER_WAIT_MS = 30000;
   const ALNUM = [..."0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
   // R16 S1: raíces de la red completa de DOS caracteres (una consulta de un carácter bloquea al
@@ -28,7 +31,7 @@
     let done = 0;
     const learned = new Set(); // caracteres no dígito vistos tras un dígito; compartido entre árboles
     let release = null; // R16 S3: liberador del wakeLock (inyectado, el núcleo no toca DOM)
-    const stats = { noGeo: 0, dup: 0, notPole: 0, devices: 0, nonPrefix: 0, objects: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
+    const stats = { cooldown: 0, noGeo: 0, dup: 0, notPole: 0, devices: 0, nonPrefix: 0, objects: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
     const acquireLock = async () => {
       if (release || !deps.wakeLock) return;
       try { release = (await deps.wakeLock.acquire()) || null; } catch { release = null; }
@@ -77,7 +80,16 @@
       const dirty = new Set(); // prefijos con descartes: no se dan por cerrados
       const closed = new Set(deps.loadClosed ? (await deps.loadClosed()) || [] : []);
       let deferred = []; // R16: prefijos cuya consulta falló; NO se cierran, se reintentan al final
-      let failStreak = 0; let geoStreak = 0;
+      let failStreak = 0; let geoStreak = 0; let cooldowns = 0;
+      const rest = async (ms) => { for (let t = 0; t < ms && !stopped; t += POLL_MS) await deps.sleep(POLL_MS); };
+      const cool = async (what, e) => {
+        cooldowns += 1;
+        if (cooldowns > COOLDOWN_S.length) throw tooMany(what, e);
+        stats.cooldown = cooldowns; report();
+        await rest(COOLDOWN_S[cooldowns - 1] * 1000);
+        failStreak = 0; geoStreak = 0;
+      };
+      const ok = () => { failStreak = 0; geoStreak = 0; cooldowns = 0; stats.cooldown = 0; };
       const tooMany = (what, e) => new Error(`${MAX_CONSECUTIVE_FAILS} fallos consecutivos de ${what} (sesión vencida o servidor caído): ${String(e?.message || e)}. Lo avanzado quedó guardado.`);
       // Solo con la cola de geometrías vacía: un prefijo no se da por cerrado con postes sin guardar.
       const persistClosed = async () => { if (!pending.length && deps.saveClosed) await deps.saveClosed([...closed].filter((p) => !dirty.has(p))); };
@@ -88,10 +100,10 @@
           if (!(await turn())) return;
           const batch = pending.slice(0, GEO_BATCH); // se saca de la cola solo tras guardarlo
           let geos;
-          try { geos = await deps.geo(batch.map((r) => r.geoId)); geoStreak = 0; }
+          try { geos = await deps.geo(batch.map((r) => r.geoId)); geoStreak = 0; cooldowns = 0; stats.cooldown = 0; }
           catch (e) {
             stats.failed += 1; geoStreak += 1;
-            if (geoStreak >= MAX_CONSECUTIVE_FAILS) throw tooMany("geometría", e);
+            if (geoStreak >= MAX_CONSECUTIVE_FAILS) await cool("geometría", e);
             return false; // el lote sigue en la cola (no se cierra nada); se reintenta en el próximo flush
           }
           const byId = new Map((geos || []).map((g) => [g.id, g]));
@@ -134,11 +146,12 @@
           if (closed.has(prefix)) continue; // cerrado antes: sin hijos que abrir, sin consulta
           let rows;
           stats.queries += 1;
-          try { rows = (await deps.search(prefix)) || []; failStreak = 0; }
+          try { rows = (await deps.search(prefix)) || []; ok(); }
           catch (e) {
             stats.failed += 1; failStreak += 1;
-            if (failStreak >= MAX_CONSECUTIVE_FAILS) throw tooMany("búsqueda", e);
-            deferred.push(prefix); stats.deferred = deferred.length; report();
+            deferred.push(prefix); stats.deferred = deferred.length;
+            if (failStreak >= MAX_CONSECUTIVE_FAILS) await cool("búsqueda", e);
+            report();
             continue;
           }
           tree.absorb(st, prefix, rows.map((r) => r.code));

@@ -43,7 +43,7 @@ const c = mk({ cached: ["FZ0001", "FZ0002"] });
 await c.core.start(["FZ0001"]);
 check("código en caché no pide geometría", c.geoAsked.length, 1);
 check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
-// Detenida con geometr�as pendientes: no se marca cerrado lo que no se guard�.
+// Detenida con geometrías pendientes: no se marca cerrado lo que no se guardó.
 {
   let n = 0;
   const core = w.__C_PREFETCH_CORE.createPrefetchCore({
@@ -103,20 +103,48 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
   check("queda contado como diferido", core.stats().deferred, 1);
   check("espera creciente entre pasadas", sleeps.reduce((x, y) => x + y, 0) > 0 && sleeps.length > 1, true);
 }
-// 10 fallos CONSECUTIVOS detienen con error claro y conservan lo cerrado.
+const uniqSeeds = (n) => Array.from({ length: n }, (_, i) => "F" + String.fromCharCode(65 + Math.floor(i / 5)) + (i % 5) + "0");
+// R20: 10 fallos consecutivos NO detienen: pausa larga y reintento; solo se detiene al agotar las 8 pausas sin ningun exito.
 {
-  let closedStore = []; let n = 0; let err = null;
+  let closedStore = []; let n = 0; let err = null; const sleeps = [];
   const core = w.__C_PREFETCH_CORE.createPrefetchCore({
-    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
-    search: async (p) => { n += 1; if (p === "FZ00") return []; throw new Error("sesion vencida"); },
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async (ms) => { sleeps.push(ms); },
+    search: async (p) => { n += 1; if (p === "FA00") return []; throw new Error("sesion vencida"); },
     geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
   });
-  const seeds = Array.from({ length: 20 }, (_, i) => "FZ" + String(i).padStart(2, "0") + "01");
-  await core.start(seeds).catch((e) => { err = e; });
-  check("10 fallos consecutivos detienen con error", /10 fallos consecutivos/.test(String(err && err.message)), true);
-  check("se detiene tras 11 consultas (1 ok + 10 fallos)", n, 11);
-  check("conserva lo cerrado", closedStore, ["FZ00"]);
+  await core.start(uniqSeeds(130)).catch((e) => { err = e; });
+  check("agotadas las pausas, se detiene con error claro", /fallos consecutivos/.test(String(err && err.message)), true);
+  check("1 ok + 9 tandas de 10 fallos (8 pausas entre tandas)", n, 91);
+  check("hubo pausas largas de al menos 60 s", sleeps.reduce((x, y) => x + y, 0) >= 60000 * 8, true);
+  check("conserva lo cerrado", closedStore, ["FA00"]);
   check("no queda corriendo", core.isRunning(), false);
+}
+// R20: una caida transitoria (25 fallos seguidos y luego vuelve) NO detiene y termina todo.
+{
+  let n = 0; let err = null; let closedStore = [];
+  const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+    search: async () => { n += 1; if (n >= 2 && n <= 26) throw new Error("timeout"); return []; },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
+  });
+  await core.start(uniqSeeds(40)).catch((e) => { err = e; });
+  check("caida transitoria no detiene", err, null);
+  check("al volver el servidor cierra los 40 prefijos", closedStore.length, 40);
+  check("stats.cooldown vuelve a 0", core.stats().cooldown, 0);
+}
+// R20: stop() corta una pausa larga de inmediato.
+{
+  let err = null; let core; let longSleeps = 0;
+  core = w.__C_PREFETCH_CORE.createPrefetchCore({
+    enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false,
+    sleep: async (ms) => { if (ms >= 500) { longSleeps += 1; if (longSleeps === 3) core.stop(); } },
+    search: async () => { throw new Error("caido"); },
+    geo: async () => [], save: async () => {}, loadClosed: async () => [], saveClosed: async () => {}
+  });
+  await core.start(uniqSeeds(30)).catch((e) => { err = e; });
+  check("hubo pausa larga antes del stop", longSleeps >= 3, true);
+  check("stop() durante la pausa larga termina sin error", err, null);
+  check("no queda corriendo tras stop()", core.isRunning(), false);
 }
 // Fallos intercalados con exitos NO acumulan: solo cuentan los consecutivos.
 {
