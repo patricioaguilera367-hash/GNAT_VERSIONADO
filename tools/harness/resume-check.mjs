@@ -207,7 +207,7 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
     enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
     search: async (p) => (p === "FZ00" ? [
       { code: "FZ0001", display: "a", objectId: 1, surrogateId: 1, pole: true },
-      { code: "FZ0001", display: "a", objectId: 2, surrogateId: 2, pole: true },
+      { code: "FZ0001", display: "a", objectId: 1, surrogateId: 1, pole: true }, // R17 S4: dup = mismo objectId (antes: mismo codigo)
       { code: "FZ0002", display: "b", objectId: 3, surrogateId: 3, pole: false },
       { code: "FZ0003", display: "c", objectId: 4, surrogateId: 4, pole: true }
     ] : []),
@@ -221,5 +221,71 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
   check("cuenta repetidos", st.dup, 1);
   check("cuenta no postes", st.notPole, 1);
   check("no cierra un prefijo con descartes", closedSaved.includes("FZ00"), false);
+}
+// R17: las aperturas comparten codigo con el poste: se guardan como aparatos, no se descartan. Sintetico.
+{
+  const run = async (rowsByPrefix, { geoMissing = [], cached = {} } = {}) => {
+    const saved = []; let closedStore = [];
+    const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+      enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+      search: async (p) => rowsByPrefix[p] || [],
+      geo: async (ids) => ids.filter((i) => !geoMissing.includes(i)).map((id) => ({ id, lonlat: [-100 - id / 1000, -20 - id / 1000] })),
+      save: async (r) => { saved.push({ code: r.code, kind: r.kind, objectId: r.objectId, lonlat: r.lonlat }); },
+      has: async (c, row) => Boolean(cached[c]) && (!row || row.kind !== "device"),
+      loadClosed: async () => [], saveClosed: async (a) => { closedStore = a; }
+    });
+    let err = null;
+    try { await core.start(["FZ0001"]); } catch (e) { err = String(e && e.message); }
+    return { saved, closed: closedStore, stats: core.stats(), err };
+  };
+  const P = (code, id) => ({ code, display: `${code} Poste`, objectId: id, surrogateId: id + 1000, pole: true, kind: "pole" });
+  const D = (code, id) => ({ code, display: `${code} Seccionador`, objectId: id, surrogateId: id + 1000, pole: false, kind: "device" });
+  const kinds = (r) => r.saved.filter((s) => s.code === "FZ0001").map((s) => s.kind).sort();
+
+  const a = await run({ FZ00: [P("FZ0001", 1), D("FZ0001", 2), D("FZ0001", 3)] });
+  check("R17: 1 poste + 2 aparatos en el mismo codigo se guardan", kinds(a), ["device", "device", "pole"]);
+  check("R17: cada aparato con su propia coordenada", new Set(a.saved.filter((s) => s.kind === "device").map((s) => JSON.stringify(s.lonlat))).size, 2);
+  check("R17: stats.devices cuenta los aparatos", a.stats.devices, 2);
+  check("R17: aparatos ya no cuentan como notPole", a.stats.notPole, 0);
+  check("R17: sin errores", a.err, null);
+
+  const b = await run({ FZ00: [D("FZ0001", 2), P("FZ0001", 1)] });
+  check("R17: aparato antes que poste: ambos se guardan", kinds(b), ["device", "pole"]);
+
+  const c = await run({ FZ00: [D("FZ0001", 2), D("FZ0001", 2), P("FZ0001", 1), P("FZ0001", 1)] });
+  check("R17: mismo objectId dos veces no duplica", kinds(c), ["device", "pole"]);
+  check("R17: dup cuenta solo mismo objectId", c.stats.dup, 2);
+
+  const d = await run({ FZ00: [D("FZ0002", 5), D("FZ0002", 6)] });
+  check("R17: codigo solo con aparatos se guarda", d.saved.filter((s) => s.code === "FZ0002").length, 2);
+
+  const e = await run({ FZ00: [P("FZ0001", 1), D("FZ0001", 2), D("FZ0001", 3)] }, { geoMissing: [1003] });
+  check("R17: sin geometria de un aparato -> prefijo no se cierra", e.closed.includes("FZ00"), false);
+  check("R17: sin geometria se cuenta noGeo", e.stats.noGeo, 1);
+
+  const f = await run({ FZ00: [P("FZ0001", 1), D("FZ0001", 2)] }, { cached: { FZ0001: true } });
+  check("R17: poste ya en cache no se repite pero el aparato nuevo si", kinds(f), ["device"]);
+
+  // Fusion (dueno unico: mergePrefetchEntry, pura)
+  const M = w.__C_PREFETCH_CORE.mergePrefetchEntry;
+  check("R17: existe mergePrefetchEntry", typeof M, "function");
+  if (typeof M === "function") {
+    const pole = { code: "FZ0001", kind: "pole", lonlat: [1, 2], display: "FZ0001 Poste", objectId: 1, surrogateId: 1001, isOpeningDevice: false, devices: [], spans: [] };
+    const dev = (id, ll) => ({ code: "FZ0001", kind: "device", lonlat: ll, display: "FZ0001 Seccionador", objectId: id, surrogateId: id + 1000, isOpeningDevice: true, devices: [{ objectId: id, surrogateId: id + 1000, display: "FZ0001 Seccionador", lonlat: ll }], spans: [] });
+    let x = M(null, dev(2, [3, 4]));
+    check("R17 merge: solo aparato -> lonlat del primer aparato", x.lonlat, [3, 4]);
+    x = M(x, pole);
+    check("R17 merge: aparato antes que poste -> el poste toma la base", [x.lonlat, x.objectId, x.isOpeningDevice], [[1, 2], 1, false]);
+    check("R17 merge: ...y conserva el aparato", x.devices.map((d) => d.objectId), [2]);
+    let y = M(pole, dev(2, [3, 4])); y = M(y, dev(3, [5, 6])); y = M(y, dev(2, [3, 4]));
+    check("R17 merge: aparatos agregados sin duplicar por objectId", y.devices.map((d) => d.objectId), [2, 3]);
+    check("R17 merge: no pisa los demas campos", [y.lonlat, y.objectId, y.display], [[1, 2], 1, "FZ0001 Poste"]);
+    const resolved = { ...pole, isOpeningDevice: true, devices: [{ objectId: 2, surrogateId: 1002, display: "FZ0001 Seccionador" }], spans: [{ from: "A", to: "B" }] };
+    const z = M(resolved, pole);
+    check("R17 merge: poste no pisa una entrada ya resuelta", z === resolved, true);
+    const z2 = M(resolved, dev(2, [3, 4]));
+    check("R17 merge: aparato ya conocido sin coordenada la recibe", z2.devices[0].lonlat, [3, 4]);
+    check("R17 merge: conserva spans", z2.spans, [{ from: "A", to: "B" }]);
+  }
 }
 done();

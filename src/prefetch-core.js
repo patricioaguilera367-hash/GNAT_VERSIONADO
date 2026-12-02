@@ -28,7 +28,7 @@
     let done = 0;
     const learned = new Set(); // caracteres no dígito vistos tras un dígito; compartido entre árboles
     let release = null; // R16 S3: liberador del wakeLock (inyectado, el núcleo no toca DOM)
-    const stats = { noGeo: 0, dup: 0, notPole: 0, nonPrefix: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
+    const stats = { noGeo: 0, dup: 0, notPole: 0, devices: 0, nonPrefix: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
     const acquireLock = async () => {
       if (release || !deps.wakeLock) return;
       try { release = (await deps.wakeLock.acquire()) || null; } catch { release = null; }
@@ -70,7 +70,8 @@
     const start = async (codes, opts = {}) => {
       if (running) return;
       running = true; stopped = false; paused = false;
-      const savedCodes = new Set();
+      const savedCodes = new Set(); // códigos con poste ya encolado
+      const seen = new Set(); // `${kind}:${objectId}` ya vistos en esta corrida
       // R14: prefijos ya cerrados (devolvieron menos de SEARCH_LIMIT filas) de corridas anteriores.
       let pending = [];
       const dirty = new Set(); // prefijos con descartes: no se dan por cerrados
@@ -97,8 +98,9 @@
           for (const r of batch) {
             const ll = byId.get(r.geoId);
             if (!Array.isArray(ll) || ll.length !== 2 || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) { stats.noGeo += 1; dirty.add(r.prefix); continue; }
-            await deps.save({ ...r.row, lonlat: [ll[0], ll[1]] });
-            done += 1;
+            await deps.save({ ...r.row, kind: r.kind, lonlat: [ll[0], ll[1]] });
+            if (r.kind === "device") stats.devices += 1; else done += 1; // `saved` = postes; aparatos aparte
+
           }
           pending.splice(0, batch.length);
           report();
@@ -132,12 +134,18 @@
           for (const r of rows) {
             const code = String(r.code || "").toUpperCase();
             const geoId = Number(r.surrogateId || r.objectId);
-            if (r.pole === false) { stats.notPole += 1; continue; }
-            if (savedCodes.has(code)) { stats.dup += 1; continue; }
+            // R17: 'pole' | 'device' (aparato de apertura, comparte código con el poste) | 'other'.
+            // Compat: sin `kind`, `pole === false` es 'other' y el resto 'pole'.
+            const kind = r.kind || (r.pole === false ? "other" : "pole");
+            if (kind === "other") { stats.notPole += 1; continue; }
             if (!code || !(geoId > 0)) continue;
-            savedCodes.add(code);
-            if (deps.has && (await deps.has(code))) continue; // R14: ya en caché, sin pedir geometría
-            pending.push({ geoId, row: r, prefix });
+            // dup = el MISMO objeto visto otra vez (mismo objectId); un código puede tener un poste y varios aparatos.
+            const key = `${kind}:${Number(r.objectId) > 0 ? Number(r.objectId) : geoId}`;
+            if (seen.has(key)) { stats.dup += 1; continue; }
+            seen.add(key);
+            if (kind === "pole") { if (savedCodes.has(code)) continue; savedCodes.add(code); } // un solo poste por código
+            if (deps.has && (await deps.has(code, { ...r, kind }))) continue; // R14: ya en caché, sin pedir geometría
+            pending.push({ geoId, row: r, kind, prefix });
           }
           if (pending.length >= GEO_BATCH) await flush();
         }
@@ -192,5 +200,29 @@
     .map((f) => ({ code: String(getCode(f) || ""), priority: zoneIdsOf(f).some((z) => WORK_ZONES.includes(z)) ? 1 : 0 }))
     .filter((i) => i.code);
 
-  window.__C_PREFETCH_CORE = { createPrefetchCore, prioritizeCodes };
+  // R17 S3 — fusión pura de una entrada precargada con lo ya guardado para el mismo código. La entrada
+  // entrante la arma app.js con la forma de resolveCodeInGnat y `kind` ('pole' | 'device'); un aparato trae
+  // su descriptor en incoming.devices[0]. Devuelve `existing` (misma referencia) si no hay nada que escribir.
+  //   poste     : sin existente -> entrada; existente solo-aparatos (deviceOnly) -> el poste toma la base y se
+  //               conservan devices/spans; existente ya resuelto -> no se pisa.
+  //   aparato   : sin existente -> entrada deviceOnly (lonlat = el del primer aparato); existente -> se agrega a
+  //               devices sin duplicar por objectId (si ya estaba sin coordenada, la recibe); resto intacto.
+  const mergePrefetchEntry = (existing, incoming) => {
+    const strip = ({ kind, ...entry }) => entry; // `kind` es del mensaje, no se guarda
+    if (incoming.kind === "device") {
+      if (!existing) return { ...strip(incoming), deviceOnly: true };
+      const dev = (incoming.devices || [])[0];
+      if (!dev) return existing;
+      const list = Array.isArray(existing.devices) ? existing.devices : [];
+      const at = list.findIndex((d) => Number(d.objectId) === Number(dev.objectId));
+      if (at < 0) return { ...existing, devices: [...list, dev] };
+      if (list[at].lonlat || !dev.lonlat) return existing;
+      return { ...existing, devices: list.map((d, i) => (i === at ? { ...d, lonlat: dev.lonlat } : d)) };
+    }
+    if (!existing) return strip(incoming);
+    if (existing.deviceOnly) return { ...strip(incoming), devices: existing.devices || [], spans: existing.spans || [] };
+    return existing;
+  };
+
+  window.__C_PREFETCH_CORE = { createPrefetchCore, prioritizeCodes, mergePrefetchEntry };
 })();

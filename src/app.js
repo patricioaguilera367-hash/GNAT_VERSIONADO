@@ -672,6 +672,8 @@
   const OPENING_DEVICE_REGEX = /\b(desconectador|fusible|seccionador|seccional|reconectador|cuchill[ao]|interruptor|pole\s*top|\bddff\b|\bddcc\b|\bdf\b|\bdbc\b|\bdc\b|\brec\b|\brc\d*\b)/i;
   const SSEE_CLASS_REGEX = /\b(subestaci[oó]n|ssee|transformador|\bsed\b)\b/i;
   const SSEE_BRACKET_TAG = /\[\s*F?\d{4,}\s*\]/i;
+  // R17: único criterio de «aparato de apertura» (lo usan resolveCodeInGnat y la precarga).
+  const isOpeningOnlyText = (t) => OPENING_DEVICE_REGEX.test(t || "") && !POLE_CLASS_REGEX.test(t || "");
   const POLE_CLASS_REGEX = /\b(poste|soporte|apoyo|retenci[oó]n|ensamblado|estructura|torre|c\.a\.)\b/i;
   const EXCLUDE_NON_POLE_REGEX = /\b(medidor|punto de consumo|cliente|acometida|luminaria)\b/i;
   const BT_AP_SPAN_REGEX = /\b(tramo a[eé]reo ap|alumbrado|\bbt\b|baja tensi[oó]n|preensamblado\s+1x)\b/i;
@@ -805,7 +807,7 @@
       const candidates = exactMatches.length ? exactMatches : fallbackMatches;
       if (!candidates.length) continue;
 
-      const openingCands = candidates.filter(c => OPENING_DEVICE_REGEX.test(c.display || "") && !POLE_CLASS_REGEX.test(c.display || ""));
+      const openingCands = candidates.filter(c => isOpeningOnlyText(c.display));
       // Si es APERTURA (o se pidió desambiguar) y existen varios equipos con el mismo código (ej. FAL4310: DBC + RC + DF),
       // consultar sus geometrías en 1 solo lote para elegir por tipo declarado o por cercanía al clic/coordenada.
       if ((preferOpening || opts?.returnAllDevices) && openingCands.length > 1) {
@@ -889,7 +891,7 @@
                 protId: mapProtectionFromText(cand.display || ""),
                 objectId: Number(cand.object_id),
                 surrogateId: Number(cand.surrogate_in_map_id || id),
-                isOpeningDevice: OPENING_DEVICE_REGEX.test(cand.display) && !POLE_CLASS_REGEX.test(cand.display),
+                isOpeningDevice: isOpeningOnlyText(cand.display),
                 isSsee: SSEE_CLASS_REGEX.test(cand.display),
                 devices: devicesOnCode,
                 spans: spansFromSearch
@@ -2592,14 +2594,16 @@
         return rows.map((r) => {
           const disp = String(r?.display || "").trim();
           const m = CODE_AT_START.exec(disp);
-          const isPole = Boolean(m) && !parseSpanPair(disp) && !EXCLUDE_NON_POLE_REGEX.test(disp)
-            && POLE_CLASS_REGEX.test(disp) && !(OPENING_DEVICE_REGEX.test(disp) && !POLE_CLASS_REGEX.test(disp));
+          const candidate = Boolean(m) && !parseSpanPair(disp) && !EXCLUDE_NON_POLE_REGEX.test(disp);
+          // R17: 'pole' | 'device' (apertura: mismo código que el poste) | 'other'
+          const kind = candidate && POLE_CLASS_REGEX.test(disp) ? "pole" : candidate && isOpeningOnlyText(disp) ? "device" : "other";
           return {
             code: m ? m[1].toUpperCase() : "",
             display: disp,
             objectId: Number(r.object_id),
             surrogateId: Number(r.surrogate_in_map_id || r.object_id),
-            pole: isPole
+            pole: kind === "pole",
+            kind
           };
         });
       },
@@ -2624,23 +2628,34 @@
       // R14: prefijos cerrados y códigos ya guardados persisten entre sesiones (almacén settings / gnat_catalog).
       loadClosed: async () => (await dbGetSetting("prefetch_done_prefixes")) || [],
       saveClosed: async (list) => { await dbSaveSetting("prefetch_done_prefixes", list); prefetch.closed = list.length; },
-      has: async (code) => Boolean(await dbGetGnatCache(code)),
+      has: async (code, row) => {
+        const cur = await dbGetGnatCache(code);
+        if (!cur) return false;
+        if (row && row.kind === "device") return (cur.devices || []).some((d) => Number(d.objectId) === Number(row.objectId) && d.lonlat);
+        return !cur.deviceOnly; // un código solo con aparatos todavía necesita su poste
+      },
+      // R17 S2/S3: misma forma que resolveCodeInGnat; el aparato lleva su coordenada. La fusión la decide
+      // mergePrefetchEntry (único dueño): no pisa entradas resueltas ni duplica aparatos por objectId.
       save: async (r) => {
-        if (await dbGetGnatCache(r.code)) return; // no pisar una entrada ya resuelta (puede traer aparatos/tramos)
-        await dbPutGnatCache({
+        const disp = String(r.display || r.code);
+        const entry = {
+          kind: r.kind,
           code: r.code,
           rawCode: r.code,
           lonlat: r.lonlat,
           extraCoords: [],
-          display: String(r.display || r.code),
-          protId: mapProtectionFromText(r.display || ""),
+          display: disp,
+          protId: mapProtectionFromText(disp),
           objectId: Number(r.objectId),
           surrogateId: Number(r.surrogateId),
-          isOpeningDevice: false,
-          isSsee: SSEE_CLASS_REGEX.test(r.display || ""),
-          devices: [],
+          isOpeningDevice: r.kind === "device",
+          isSsee: SSEE_CLASS_REGEX.test(disp),
+          devices: r.kind === "device" ? [{ objectId: Number(r.objectId), surrogateId: Number(r.surrogateId), display: disp, lonlat: r.lonlat }] : [],
           spans: []
-        });
+        };
+        const existing = await dbGetGnatCache(r.code);
+        const merged = window.__C_PREFETCH_CORE.mergePrefetchEntry(existing || null, entry);
+        if (merged !== existing) await dbPutGnatCache(merged);
       }
     });
     return prefetch.core;
@@ -5406,6 +5421,7 @@
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
           { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
           { label: "Fase de la precarga (consultas / diferidos)", value: prefetchProgressText() || "sin corrida en esta sesión" },
+          { label: "Aparatos de apertura guardados", value: prefetch.stats ? String(prefetch.stats.devices || 0) : "sin corrida en esta sesión" },
           { label: "Descartes (sin coordenada / repetidos / no postes)", value: prefetch.stats ? `${prefetch.stats.noGeo} / ${prefetch.stats.dup} / ${prefetch.stats.notPole}` : "sin corrida en esta sesión" },
           { label: "Filas fuera del prefijo (0 = la búsqueda es por prefijo)", value: prefetch.stats ? String(prefetch.stats.nonPrefix) : "sin corrida en esta sesión" },
           { label: "Caracteres aprendidos tras un dígito", value: prefetch.stats && prefetch.stats.learned.length ? prefetch.stats.learned.join(" ") : "ninguno" },
