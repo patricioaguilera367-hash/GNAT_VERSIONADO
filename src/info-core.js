@@ -79,5 +79,21 @@
     return { found: list.length - missing.length, total: list.length, missing };
   };
 
-  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine };
+  // R18 S5 — «Descripciones más frecuentes»: agrupa por el texto del ÚLTIMO paréntesis del display
+  // («F123 (Poste de hormigón)» -> «Poste de hormigón»); top 15 por cantidad, empate por texto. Sin paréntesis: se ignora.
+  const descriptionTypes = (displays, top = 15) => {
+    const counts = new Map();
+    for (const raw of displays || []) {
+      const all = String(raw || "").match(/\(([^()]*)\)/g);
+      if (!all) continue;
+      const type = all[all.length - 1].slice(1, -1).trim();
+      if (type) counts.set(type, (counts.get(type) || 0) + 1);
+    }
+    return [...counts.entries()]
+      .map(([type, count]) => ({ type, count }))
+      .sort((x, y) => y.count - x.count || (x.type < y.type ? -1 : x.type > y.type ? 1 : 0))
+      .slice(0, top);
+  };
+
+  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine, descriptionTypes };
 })();

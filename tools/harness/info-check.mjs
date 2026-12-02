@@ -32,6 +32,14 @@ else {
   check("expone __C_INFO_CORE", !!core);
 }
 if (core) {
+  // R18 S5: descriptionTypes agrupa por el texto del ultimo parentesis del display, top 15 ordenado.
+  check("R18: descriptionTypes es funcion", typeof core.descriptionTypes === "function", typeof core.descriptionTypes);
+  if (typeof core.descriptionTypes === "function") {
+    const dt = core.descriptionTypes(["F1 (Poste de hormigón)", "F2 (Poste de hormigón)", "F3 (Seccionador) (Cuchilla)", "F4 (Cuchilla)", "F5 (Cuchilla)", "F6 (Calle)", "sin parentesis", "F7 ()", "F8 (Cuchilla)"]);
+    check("R18: agrupa por ultimo parentesis y ordena (cantidad desc, texto asc)", JSON.stringify(dt) === JSON.stringify([{ type: "Cuchilla", count: 4 }, { type: "Poste de hormigón", count: 2 }, { type: "Calle", count: 1 }]), JSON.stringify(dt));
+    const many = Array.from({ length: 20 }, (_, i) => `X (T${String(i).padStart(2, "0")})`);
+    check("R18: top 15", core.descriptionTypes(many).length === 15 && core.descriptionTypes([]).length === 0 && core.descriptionTypes(null).length === 0);
+  }
   check("formatBytes(0)", core.formatBytes(0) === "0 B", core.formatBytes(0));
   check("formatBytes(1023)", core.formatBytes(1023) === "1023 B", core.formatBytes(1023));
   check("formatBytes(1024)", core.formatBytes(1024) === "1.0 KB", core.formatBytes(1024));
@@ -132,6 +140,7 @@ check("app.js no declara constante de versión literal", !/(const|let|var)\s+\w*
 const nameUses = app.split(/\r?\n/).filter((l) => l.includes("CentralityLocalV10"));
 check("'CentralityLocalV10' sólo en DB_NAME", nameUses.length === 1 && /DB_NAME\s*=/.test(nameUses[0]), nameUses.join(" | "));
 check("el modal Info reusa modalBackdrop (no define otro)", (app.match(/const modalBackdrop\s*=/g) || []).length === 1 && /function openInfoModal[\s\S]{0,600}modalBackdrop/.test(app));
+check("R18: Info lista gnat_objects y usa descriptionTypes", app.includes("gnat_objects") && app.includes("descriptionTypes("));
 check("app.js usa __C_INFO_CORE", app.includes("__C_INFO_CORE"));
 
 if (failures) { console.error(`\n${failures} falla(s)`); process.exit(1); }

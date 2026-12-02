@@ -359,7 +359,7 @@
   // 4. ALMACENAMIENTO LOCAL (IndexedDB: Proyectos + Catálogo GNAT Persistente)
   // =========================================================================
   const DB_NAME = "CentralityLocalV10";
-  const DB_VERSION = 2;
+  const DB_VERSION = 3;
 
   function openDB() {
     return new Promise((resolve, reject) => {
@@ -374,6 +374,10 @@
         }
         if (!db.objectStoreNames.contains("gnat_catalog")) {
           db.createObjectStore("gnat_catalog", { keyPath: "code" });
+        }
+        // R18: registro completo de lo que devuelve el buscador (aditivo; v3).
+        if (!db.objectStoreNames.contains("gnat_objects")) {
+          db.createObjectStore("gnat_objects", { keyPath: "objectId" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -404,6 +408,31 @@
         tx.onerror = () => resolve();
       });
     } catch (_) {}
+  }
+
+  // R18 — gnat_objects: un registro por objectId (put = actualiza). Un lote en UNA transacción.
+  async function dbPutGnatObjects(list) {
+    if (!list || !list.length) return;
+    const db = await openDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction("gnat_objects", "readwrite");
+      const store = tx.objectStore("gnat_objects");
+      for (const o of list) store.put({ ...o, fetchedAt: Date.now() });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("gnat_objects abortado"));
+    });
+  }
+
+  async function dbHasGnatObject(objectId) {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve) => {
+        const req = db.transaction("gnat_objects", "readonly").objectStore("gnat_objects").count(IDBKeyRange.only(Number(objectId)));
+        req.onsuccess = () => resolve(req.result > 0);
+        req.onerror = () => resolve(false);
+      });
+    } catch (_) { return false; }
   }
 
   async function dbListGnatCache() {
@@ -2571,6 +2600,14 @@
 
   // R11 — Precarga de postes en segundo plano. Guarda en gnat_catalog con la misma forma
   // que resolveCodeInGnat (poste simple), de modo que resolver un código precargado cueste 0 consultas.
+  // R18 S4: los cerrados de corridas anteriores (clave v1) descartaban filas: no sirven. UNA sola definición.
+  const PREFETCH_CLOSED_KEY = "prefetch_done_prefixes_v2";
+  // R18 S2: primera coordenada de una geometría no puntual ([x,y] anidado a cualquier profundidad).
+  function firstCoordinate(c) {
+    let cur = c;
+    while (Array.isArray(cur) && Array.isArray(cur[0])) cur = cur[0];
+    return Array.isArray(cur) && cur.length >= 2 && Number.isFinite(Number(cur[0])) && Number.isFinite(Number(cur[1])) ? [Number(cur[0]), Number(cur[1])] : null;
+  }
   const prefetch = { core: null, saved: 0, running: false, paused: false, error: "" };
   function getPrefetchCore() {
     if (prefetch.core) return prefetch.core;
@@ -2603,7 +2640,8 @@
             objectId: Number(r.object_id),
             surrogateId: Number(r.surrogate_in_map_id || r.object_id),
             pole: kind === "pole",
-            kind
+            kind,
+            raw: r // R18: la fila original, para gnat_objects
           };
         });
       },
@@ -2612,10 +2650,15 @@
           action: "get_objects_geojson", object_ids: w.Ext.encode(ids)
         }, w.webMap_.getViewportParams()), 10000); // R16 S2: tope 10 s
         const feats = Array.isArray(geo?.features) ? geo.features : (geo?.geometry ? [geo] : []);
-        return feats.map((ft, fi) => ({
-          id: Number(ft?.id || ft?.properties?.object_id || ft?.properties?.surrogate_in_map_id || ids[fi] || 0),
-          lonlat: extractPointFromGeoJsonFeature(ft)
-        }));
+        return feats.map((ft, fi) => {
+          const geomType = ft?.geometry?.type || null;
+          // R18 S2: Point/MultiPoint por el extractor existente; línea/polígono = primera coordenada (no la geometría completa).
+          const lonlat = geomType === "Point" || geomType === "MultiPoint" ? extractPointFromGeoJsonFeature(ft) : firstCoordinate(ft?.geometry?.coordinates);
+          return {
+            id: Number(ft?.id || ft?.properties?.object_id || ft?.properties?.surrogate_in_map_id || ids[fi] || 0),
+            lonlat, geomType
+          };
+        });
       },
       // R16 S3: la pantalla no se apaga mientras la precarga corre; sin soporte, no hace nada.
       wakeLock: {
@@ -2626,8 +2669,10 @@
         }
       },
       // R14: prefijos cerrados y códigos ya guardados persisten entre sesiones (almacén settings / gnat_catalog).
-      loadClosed: async () => (await dbGetSetting("prefetch_done_prefixes")) || [],
-      saveClosed: async (list) => { await dbSaveSetting("prefetch_done_prefixes", list); prefetch.closed = list.length; },
+      loadClosed: async () => (await dbGetSetting(PREFETCH_CLOSED_KEY)) || [],
+      saveClosed: async (list) => { await dbSaveSetting(PREFETCH_CLOSED_KEY, list); prefetch.closed = list.length; },
+      hasObject: (objectId) => dbHasGnatObject(objectId),
+      saveObjects: (list) => dbPutGnatObjects(list),
       has: async (code, row) => {
         const cur = await dbGetGnatCache(code);
         if (!cur) return false;
@@ -5366,7 +5411,7 @@
 
     const INFO = window.__C_INFO_CORE;
     const stores = {};
-    for (const name of ["projects", "settings", "gnat_catalog"]) stores[name] = "?";
+    for (const name of ["projects", "settings", "gnat_catalog", "gnat_objects"]) stores[name] = "?";
     try {
       const db = await openDB();
       await Promise.all(Object.keys(stores).map((name) => new Promise((resolve) => {
@@ -5375,6 +5420,24 @@
         req.onerror = () => resolve();
       })));
     } catch (_) {}
+    // R18 S5: conteo por kind y descripciones con cursor (un registro a la vez; solo se guarda `display`).
+    const objKinds = { pole: 0, device: 0, other: 0 };
+    const objDisplays = [];
+    try {
+      const db = await openDB();
+      await new Promise((resolve) => {
+        const req = db.transaction("gnat_objects", "readonly").objectStore("gnat_objects").openCursor();
+        req.onsuccess = () => {
+          const cur = req.result;
+          if (!cur) return resolve();
+          objKinds[cur.value.kind] = (objKinds[cur.value.kind] || 0) + 1;
+          objDisplays.push(cur.value.display);
+          cur.continue();
+        };
+        req.onerror = () => resolve();
+      });
+    } catch (_) {}
+    const descText = INFO.descriptionTypes(objDisplays).map((x) => `${x.type}: ${x.count}`).join(" · ") || "sin datos";
     let usage = null, quota = null;
     try {
       const est = await w.navigator.storage.estimate();
@@ -5421,13 +5484,15 @@
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
           { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
           { label: "Fase de la precarga (consultas / diferidos)", value: prefetchProgressText() || "sin corrida en esta sesión" },
+          { label: "Objetos registrados (gnat_objects)", value: `${stores.gnat_objects} · poste ${objKinds.pole} · aparato ${objKinds.device} · otros ${objKinds.other}` },
+          { label: "Descripciones más frecuentes", value: descText },
           { label: "Aparatos de apertura guardados", value: prefetch.stats ? String(prefetch.stats.devices || 0) : "sin corrida en esta sesión" },
           { label: "Descartes (sin coordenada / repetidos / no postes)", value: prefetch.stats ? `${prefetch.stats.noGeo} / ${prefetch.stats.dup} / ${prefetch.stats.notPole}` : "sin corrida en esta sesión" },
           { label: "Filas fuera del prefijo (0 = la búsqueda es por prefijo)", value: prefetch.stats ? String(prefetch.stats.nonPrefix) : "sin corrida en esta sesión" },
           { label: "Caracteres aprendidos tras un dígito", value: prefetch.stats && prefetch.stats.learned.length ? prefetch.stats.learned.join(" ") : "ninguno" },
           { label: "Recuperación (códigos de tu proyecto en la caché)", value: recoveryText },
           { label: "Formas de código encontradas", value: shapesText },
-          { label: "Prefijos cerrados (continúa donde quedó)", value: String(((await dbGetSetting("prefetch_done_prefixes")) || []).length) }
+          { label: "Prefijos cerrados (continúa donde quedó)", value: String(((await dbGetSetting(PREFETCH_CLOSED_KEY)) || []).length) }
         ]
       }
     ];

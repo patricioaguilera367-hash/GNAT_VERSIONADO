@@ -288,4 +288,53 @@ check("solo guarda el que faltaba", c.saved, ["FZ0003"]);
     check("R17 merge: conserva spans", z2.spans, [{ from: "A", to: "B" }]);
   }
 }
+// R18: se registra TODO lo que devuelve el buscador en gnat_objects (saveObject), sin filtrar por clase. Sintetico.
+{
+  const run = async (rowsByPrefix, { geoFeat = {}, closedIn = [], hasObject } = {}) => {
+    const objs = []; const cat = []; let closedStore = [];
+    const core = w.__C_PREFETCH_CORE.createPrefetchCore({
+      enumerate: w.__C_ENUMERATE_CORE, now: () => 1e9, lastUserActivity: () => 0, userBusy: () => false, sleep: async () => {},
+      search: async (p) => rowsByPrefix[p] || [],
+      geo: async (ids) => ids.filter((i) => geoFeat[i] !== null).map((id) => ({ id, lonlat: (geoFeat[id] || { ll: [-70 - id / 1000, -33] }).ll, geomType: (geoFeat[id] || {}).type || "Point" })),
+      save: async (r) => { cat.push(r.code + ":" + r.kind); },
+      saveObject: async (o) => { objs.push(o); },
+      ...(hasObject ? { hasObject } : {}),
+      loadClosed: async () => closedIn, saveClosed: async (a) => { closedStore = a; }
+    });
+    let err = null;
+    try { await core.start(["FZ0001"]); } catch (e) { err = String(e && e.message); }
+    return { objs, cat, closed: closedStore, stats: core.stats(), err };
+  };
+  const mk = (code, id, kind, display) => ({ code, display: display || `${code} (X)`, objectId: id, surrogateId: id + 1000, pole: kind === "pole", kind, raw: { object_id: id, display: display || `${code} (X)` } });
+  const rows = [
+    mk("FZ0001", 1, "pole"), mk("FZ0001", 2, "device"),
+    mk("", 3, "other", "Calle Larga (Calle)"), // linea
+    mk("", 4, "other", "Sin geo (Otro)"), // sin geometria
+    mk("FZ0005", 5, "other", "FZ0005 - FZ0006 (Tramo)")
+  ];
+  const geoFeat = { 1001: undefined, 1002: undefined, 1003: { ll: [-71, -34], type: "LineString" }, 1004: null, 1005: undefined };
+  const a = await run({ FZ00: [...rows, rows[0]] }, { geoFeat });
+  check("R18: sin errores", a.err, null);
+  check("R18: saveObject una vez por objectId (repetido no duplica)", a.objs.map((o) => o.objectId).sort(), [1, 2, 3, 4, 5]);
+  const byId = Object.fromEntries(a.objs.map((o) => [o.objectId, o]));
+  check("R18: forma del objeto poste", byId[1] && { ...byId[1], row: undefined }, { objectId: 1, surrogateId: 1001, display: "FZ0001 (X)", code: "FZ0001", kind: "pole", prefix: "FZ00", geomType: "Point", lonlat: [-70 - 1001 / 1000, -33], row: undefined });
+  check("R18: row = fila original tal como llego", byId[1] && byId[1].row, { object_id: 1, display: "FZ0001 (X)" });
+  check("R18: aparato registrado", byId[2] && [byId[2].kind, byId[2].geomType], ["device", "Point"]);
+  check("R18: linea -> kind other, geomType y primera coordenada", byId[3] && [byId[3].kind, byId[3].geomType, byId[3].lonlat, byId[3].code], ["other", "LineString", [-71, -34], ""]);
+  check("R18: sin geometria se guarda igual con geomType null", byId[4] && [byId[4].geomType, byId[4].lonlat], [null, null]);
+  check("R18: 'other' con codigo registrado como other", byId[5] && [byId[5].kind, byId[5].code], ["other", "FZ0005"]);
+  check("R18: gnat_catalog solo recibe poste y aparato", a.cat.sort(), ["FZ0001:device", "FZ0001:pole"]);
+  check("R18: una fila 'other' sin geometria NO impide cerrar el prefijo", a.closed.includes("FZ00"), true);
+  const b = await run({ FZ00: [mk("FZ0001", 1, "pole")] }, { geoFeat: { 1001: null } });
+  check("R18: un poste sin geometria se registra (geomType null)", b.objs.map((o) => [o.objectId, o.geomType]), [[1, null]]);
+  check("R18: un poste sin geometria SI impide cerrar el prefijo", b.closed.includes("FZ00"), false);
+  const c = await run({ FZ00: [mk("FZ0001", 1, "pole"), mk("", 3, "other")] }, { hasObject: async (id) => id === 3 });
+  check("R18: hasObject evita re-pedir lo ya registrado", c.objs.map((o) => o.objectId), [1]);
+  // S4: la clave de cerrados es v2: lo que guarda app.js no se mezcla con la v1.
+  const appSrc = fs.readFileSync(path.join(dir, "src", "app.js"), "utf8");
+  const keyDefs = appSrc.match(/["']prefetch_done_prefixes_v2["']/g) || [];
+  check("R18 S4: la clave v2 se define una sola vez en app.js", keyDefs.length, 1);
+  check("R18 S4: app.js ya no usa la clave v1 como literal", /["']prefetch_done_prefixes["']/.test(appSrc), false);
+  check("R18 S3: DB_VERSION 3 con gnat_objects (keyPath objectId)", [/DB_VERSION\s*=\s*3\b/.test(appSrc), /createObjectStore\(\s*["']gnat_objects["']\s*,\s*\{\s*keyPath:\s*["']objectId["']/.test(appSrc)], [true, true]);
+}
 done();

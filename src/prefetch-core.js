@@ -28,7 +28,7 @@
     let done = 0;
     const learned = new Set(); // caracteres no dígito vistos tras un dígito; compartido entre árboles
     let release = null; // R16 S3: liberador del wakeLock (inyectado, el núcleo no toca DOM)
-    const stats = { noGeo: 0, dup: 0, notPole: 0, devices: 0, nonPrefix: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
+    const stats = { noGeo: 0, dup: 0, notPole: 0, devices: 0, nonPrefix: 0, objects: 0, learned: [], phase: "", queries: 0, deferred: 0, failed: 0 };
     const acquireLock = async () => {
       if (release || !deps.wakeLock) return;
       try { release = (await deps.wakeLock.acquire()) || null; } catch { release = null; }
@@ -94,14 +94,27 @@
             if (geoStreak >= MAX_CONSECUTIVE_FAILS) throw tooMany("geometría", e);
             return false; // el lote sigue en la cola (no se cierra nada); se reintenta en el próximo flush
           }
-          const byId = new Map((geos || []).map((g) => [g.id, g.lonlat]));
+          const byId = new Map((geos || []).map((g) => [g.id, g]));
+          const objs = [];
           for (const r of batch) {
-            const ll = byId.get(r.geoId);
-            if (!Array.isArray(ll) || ll.length !== 2 || !Number.isFinite(ll[0]) || !Number.isFinite(ll[1])) { stats.noGeo += 1; dirty.add(r.prefix); continue; }
+            const g = byId.get(r.geoId);
+            const ll = g && g.lonlat;
+            const hasGeo = Array.isArray(ll) && ll.length === 2 && Number.isFinite(ll[0]) && Number.isFinite(ll[1]);
+            // R18: sin geometría se registra igual (geomType null); solo poste/aparato bloquean el cierre del prefijo.
+            if (!hasGeo) { stats.noGeo += 1; if (r.kind !== "other") dirty.add(r.prefix); }
+            objs.push({
+              objectId: r.objectId, surrogateId: Number(r.row.surrogateId) || r.geoId, display: String(r.row.display || ""),
+              code: String(r.row.code || "").toUpperCase(), kind: r.kind, prefix: r.prefix,
+              geomType: hasGeo ? (g.geomType || "Point") : null, lonlat: hasGeo ? [ll[0], ll[1]] : null,
+              row: r.row.raw !== undefined ? r.row.raw : r.row
+            });
+            if (!hasGeo || !r.catalog) continue;
             await deps.save({ ...r.row, kind: r.kind, lonlat: [ll[0], ll[1]] });
             if (r.kind === "device") stats.devices += 1; else done += 1; // `saved` = postes; aparatos aparte
-
           }
+          if (deps.saveObjects) await deps.saveObjects(objs);
+          else if (deps.saveObject) for (const o of objs) await deps.saveObject(o);
+          stats.objects += objs.length;
           pending.splice(0, batch.length);
           report();
         }
@@ -137,15 +150,22 @@
             // R17: 'pole' | 'device' (aparato de apertura, comparte código con el poste) | 'other'.
             // Compat: sin `kind`, `pole === false` es 'other' y el resto 'pole'.
             const kind = r.kind || (r.pole === false ? "other" : "pole");
-            if (kind === "other") { stats.notPole += 1; continue; }
-            if (!code || !(geoId > 0)) continue;
+            if (kind === "other") stats.notPole += 1; // R18: se cuenta, pero YA no se descarta
+            const objectId = Number(r.objectId) > 0 ? Number(r.objectId) : geoId;
+            if (!(geoId > 0) || !(objectId > 0)) continue; // sin id no hay clave ni geometría que pedir
+            if (kind !== "other" && !code) continue;
             // dup = el MISMO objeto visto otra vez (mismo objectId); un código puede tener un poste y varios aparatos.
-            const key = `${kind}:${Number(r.objectId) > 0 ? Number(r.objectId) : geoId}`;
-            if (seen.has(key)) { stats.dup += 1; continue; }
-            seen.add(key);
-            if (kind === "pole") { if (savedCodes.has(code)) continue; savedCodes.add(code); } // un solo poste por código
-            if (deps.has && (await deps.has(code, { ...r, kind }))) continue; // R14: ya en caché, sin pedir geometría
-            pending.push({ geoId, row: r, kind, prefix });
+            if (seen.has(objectId)) { stats.dup += 1; continue; }
+            seen.add(objectId);
+            // R18: todo se registra en gnat_objects; gnat_catalog (catálogo) sigue con sus reglas (un poste por código, sin pisar lo cacheado).
+            let catalog = kind !== "other";
+            if (kind === "pole") { if (savedCodes.has(code)) catalog = false; else savedCodes.add(code); }
+            const cachedHit = catalog && Boolean(deps.has) && (await deps.has(code, { ...r, kind })); // R14
+            if (cachedHit) catalog = false;
+            // Ya registrado y sin nada que escribir en el catálogo: no se vuelve a pedir geometría.
+            const registered = deps.hasObject ? Boolean(await deps.hasObject(objectId)) : cachedHit;
+            if (registered && !catalog) continue;
+            pending.push({ geoId, objectId, row: r, kind, prefix, catalog });
           }
           if (pending.length >= GEO_BATCH) await flush();
         }
