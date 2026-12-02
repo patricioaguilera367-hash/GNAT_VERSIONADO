@@ -1291,8 +1291,6 @@
     nominal: PANEL_WIDTH
   }) + "px";
   tableGrip.onpointerdown = (ev) => {
-    // La compacta tiene ancho fijo: no hay redimensionado libre.
-    if (state.compactTable) return;
     ev.preventDefault();
     const startX = ev.clientX;
     const startW = drawer.getBoundingClientRect().width;
@@ -1332,7 +1330,6 @@
   const setCompactTable = (on) => {
     state.compactTable = on;
     state.drawerWidth = null;
-    tableGrip.hidden = on;
     btnCompact.classList.toggle("active-pill", on);
     btnCompact.setAttribute("aria-pressed", String(on));
     applyDrawerWidth();

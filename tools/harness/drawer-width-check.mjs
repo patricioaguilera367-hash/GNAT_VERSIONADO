@@ -71,8 +71,8 @@ if (typeof fn === "function") {
   check("ventana chica: el nominal se clampa al viewport", w({ viewportWidth: 380 }) === 340, `obtenido ${w({ viewportWidth: 380 })}`);
   check("ventana diminuta: el mínimo gana al máximo", w({ viewportWidth: 200 }) === MIN, `obtenido ${w({ viewportWidth: 200 })}`);
   check("compacta: ancho fijo ajustado a N° y Código", w({ compact: true }) === COMPACT, `obtenido ${w({ compact: true })}`);
-  check("compacta: un ancho arrastrado se ignora (no hay redimensionado libre)",
-    w({ compact: true, draggedWidth: 900 }) === COMPACT, `obtenido ${w({ compact: true, draggedWidth: 900 })}`);
+  check("compacta: un ancho arrastrado se respeta (hay redimensionado libre)",
+    w({ compact: true, draggedWidth: 500 }) === 500, `obtenido ${w({ compact: true, draggedWidth: 500 })}`);
   check("compacta: sigue sin pasar el máximo (viewport-40) en ventana chica", w({ compact: true, viewportWidth: 320 }) === 280, `obtenido ${w({ compact: true, viewportWidth: 320 })}`);
   // volver a normal: lo arrastrado antes de compactar se descarta (draggedWidth = null)
   check("compacta → normal sin arrastre vuelve al nominal", w({ compact: false, draggedWidth: null }) === NOMINAL);
@@ -100,12 +100,14 @@ if (grip) {
   check("el ancho de la agarradera es agarrable (6–12 px)", wpx >= 6 && wpx <= 12, `width=${wpx}`);
   check("cursor de redimensionar horizontal", /cursor:\s*(ew-resize|col-resize)/.test(grip));
 }
+check("la agarradera se ve en reposo (marca propia ::after)", /\.table-grip::after\s*\{[^}]*(background|border)/.test(styles));
+check("app.js no bloquea el arrastre en compacta", !/if \(state\.compactTable\) return;/.test(app) && !/tableGrip\.hidden = on/.test(app));
 check("la agarradera se resalta al pasar el mouse", /\.table-grip:hover[^{]*\{[^}]*(background|opacity)/.test(styles));
 check("el cajón sigue usando PANEL_WIDTH (un dueño)", /width: ' \+ PANEL_WIDTH \+ 'px/.test(styles));
 
 // --- 4) cableado --------------------------------------------------------------------
 const down = bodyAfter(app, "tableGrip.onpointerdown = (ev) => {");
-check("arrastrar la agarradera no hace nada en compacta", Boolean(down) && /if \(state\.compactTable\) return;/.test(down));
+check("arrastrar la agarradera funciona también en compacta", Boolean(down) && !/if \(state\.compactTable\) return;/.test(down));
 const dbl = bodyAfter(app, "tableGrip.ondblclick = (ev) => {");
 check("doble clic de la agarradera vuelve al ancho nominal",
   Boolean(dbl) && /state\.drawerWidth = null/.test(dbl) && /applyDrawerWidth\(\)/.test(dbl), dbl ? "" : "sin ondblclick");

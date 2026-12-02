@@ -208,7 +208,7 @@
   const PANEL_VIEWPORT_MARGIN = 40;
   const drawerWidthFor = ({ compact, compactWidth, draggedWidth, viewportWidth, nominal }) => {
     const max = Math.max(PANEL_MIN_WIDTH, viewportWidth - PANEL_VIEWPORT_MARGIN);
-    const want = compact ? compactWidth : (draggedWidth || nominal);
+    const want = draggedWidth || (compact ? compactWidth : nominal);
     return Math.max(PANEL_MIN_WIDTH, Math.min(max, want));
   };
 
