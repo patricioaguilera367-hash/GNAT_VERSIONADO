@@ -629,19 +629,20 @@
     return safe + ".json";
   }
 
+  async function writeFileInDir(dirHandle, name, data) {
+    const fh = await dirHandle.getFileHandle(name, { create: true });
+    const writable = await fh.createWritable();
+    await writable.write(data);
+    await writable.close();
+  }
+
   async function writeToBackupFolder(payload) {
     if (!state.backupDirHandle) return false;
     try {
       const perm = await state.backupDirHandle.queryPermission({ mode: "readwrite" });
       state.backupDirPerm = perm;
       if (perm !== "granted") return false;
-      const fh = await state.backupDirHandle.getFileHandle(
-        backupFileName(state.projectId),
-        { create: true }
-      );
-      const writable = await fh.createWritable();
-      await writable.write(JSON.stringify(payload, null, 2));
-      await writable.close();
+      await writeFileInDir(state.backupDirHandle, backupFileName(state.projectId), JSON.stringify(payload, null, 2));
       return true;
     } catch (_) {
       return false;
@@ -5395,6 +5396,219 @@
     showToast("Proyecto nuevo en blanco");
   }
 
+  // ---- R19 BACKUP BEGIN ------------------------------------------------------------------
+  // Respaldo absoluto (R19): exporta y restaura TODOS los almacenes de IndexedDB. Qué almacenes hay
+  // se pregunta a la base (objectStoreNames); la lógica pura vive en window.__C_BACKUP_CORE.
+  const BACKUP_BATCH = 2000;
+  let backupRunning = false;
+
+  async function sha256Hex(bytes) {
+    const digest = await w.crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // Un lote con un cursor y su propia transacción: no se espera nada ajeno a IndexedDB dentro de ella.
+  function backupReadBatch(db, storeName, afterKey, limit) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readonly");
+      const range = afterKey === undefined ? null : w.IDBKeyRange.lowerBound(afterKey, true);
+      const items = [];
+      const req = tx.objectStore(storeName).openCursor(range);
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (!cur) return;
+        items.push({ pk: cur.primaryKey, value: cur.value });
+        if (items.length < limit) cur.continue();
+      };
+      tx.oncomplete = () => resolve(items);
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  function backupPutBatch(db, storeName, records, inline) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, "readwrite");
+      const store = tx.objectStore(storeName);
+      for (const r of records) { if (inline) store.put(r.value); else store.put(r.value, r.pk); }
+      tx.oncomplete = () => resolve();
+      tx.onerror = tx.onabort = () => reject(tx.error);
+    });
+  }
+
+  async function backupExport(ui) {
+    const core = w.__C_BACKUP_CORE;
+    const folderName = core.backupFolderName(new Date());
+    let dir = null;
+    // El selector va primero: necesita el gesto del clic, que caduca.
+    if (typeof w.showDirectoryPicker === "function") {
+      const root = await w.showDirectoryPicker({ mode: "readwrite" });
+      dir = await root.getDirectoryHandle(folderName, { create: true });
+    } else {
+      showToast("Este navegador no ofrece selector de carpeta: el respaldo se baja como varios archivos.");
+    }
+    const writeOut = async (name, data) => {
+      if (dir) return writeFileInDir(dir, name, data);
+      downloadBlob(`${folderName}-${name}`, data, "application/octet-stream");
+      await new Promise((r) => w.setTimeout(r, 300));
+    };
+    const db = await openDB();
+    try {
+      const names = Array.from(db.objectStoreNames);
+      let total = 0;
+      for (const name of names) {
+        total += await new Promise((resolve) => {
+          const req = db.transaction(name, "readonly").objectStore(name).count();
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(0);
+        });
+      }
+      const almacenes = {};
+      let done = 0;
+      let exported = 0;
+      for (const name of names) {
+        const keyPath = db.transaction(name, "readonly").objectStore(name).keyPath;
+        const inline = keyPath !== null;
+        const splitter = core.createSplitter({ store: name, maxBytes: core.MAX_FILE_BYTES, sha256: sha256Hex, writeFile: writeOut });
+        const omitidos = [];
+        let omitidosTotal = 0;
+        let count = 0;
+        let after;
+        for (;;) {
+          if (ui.cancelled()) throw new Error("cancelado");
+          const items = await backupReadBatch(db, name, after, BACKUP_BATCH);
+          if (!items.length) break;
+          for (const it of items) {
+            const r = core.serializeRecord(it.value, it.pk, inline);
+            if (r.ok) { await splitter.push(r.line); count++; }
+            else {
+              omitidosTotal++;
+              if (omitidos.length < core.MAX_OMITIDOS) omitidos.push({ clave: String(it.pk), motivo: r.motivo });
+            }
+          }
+          after = items[items.length - 1].pk;
+          done += items.length;
+          ui.progress(`${name}: ${done} de ${total} registros`);
+          if (items.length < BACKUP_BATCH) break;
+        }
+        const { archivos } = await splitter.finish();
+        exported += count;
+        almacenes[name] = { cantidad: count, llaveEnLinea: inline, clave: keyPath, archivos, omitidos, omitidosTotal };
+      }
+      const manifest = await core.buildManifest({
+        appVersion: w.__C_VERSION || "desconocida", dbName: DB_NAME, dbVersion: db.version,
+        fecha: new Date().toISOString(), almacenes
+      }, sha256Hex);
+      await writeOut("manifest.json", new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
+      const last = { fecha: manifest.fecha, registros: exported, carpeta: dir ? dir.name : "descargas" };
+      await dbSaveSetting("last_backup", last);
+      return { exported, omitted: Object.values(almacenes).reduce((s, a) => s + a.omitidosTotal, 0), carpeta: last.carpeta };
+    } finally {
+      db.close();
+    }
+  }
+
+  // Elige de dónde leer: carpeta con showDirectoryPicker o, sin él, los archivos sueltos bajados.
+  async function backupPickSource() {
+    if (typeof w.showDirectoryPicker === "function") {
+      const dir = await w.showDirectoryPicker({ mode: "read" });
+      return async (name) => {
+        const file = await (await dir.getFileHandle(name)).getFile();
+        return new Uint8Array(await file.arrayBuffer());
+      };
+    }
+    const files = await new Promise((resolve) => {
+      const input = doc.createElement("input");
+      input.type = "file";
+      input.multiple = true;
+      input.onchange = () => resolve(Array.from(input.files || []));
+      input.click();
+    });
+    return async (name) => {
+      const f = files.find((x) => x.name === name) || files.find((x) => x.name.endsWith(`-${name}`));
+      if (!f) throw new Error("archivo no elegido");
+      return new Uint8Array(await f.arrayBuffer());
+    };
+  }
+
+  async function backupRestore(ui) {
+    const core = w.__C_BACKUP_CORE;
+    const readFile = await backupPickSource();
+    const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json")));
+    const db = await openDB();
+    try {
+      const appStores = Array.from(db.objectStoreNames);
+      // Todo se verifica ANTES de escribir nada.
+      const head = await core.verifyManifest(manifest, { sha256: sha256Hex, appDbVersion: DB_VERSION, appStores });
+      if (!head.ok) return { ok: false, errors: head.errors };
+      const files = await core.verifyFiles(manifest, { readFile, sha256: sha256Hex, onFile: (n) => ui.progress(`Verificando ${n}…`) });
+      if (!files.ok) return { ok: false, errors: files.errors };
+      const resumen = Object.entries(manifest.almacenes).map(([n, s]) => `${n}: ${s.cantidad}`).join("\n");
+      if (!w.confirm(`Restaurar respaldo del ${manifest.fecha} (versión ${manifest.appVersion}):\n${resumen}\n\nMezcla: sobrescribe los registros con la misma clave y no borra nada existente. ¿Restaurar?`)) {
+        return { ok: false, errors: ["cancelado antes de escribir"] };
+      }
+      let written = 0;
+      for (const [name, s] of Object.entries(manifest.almacenes)) {
+        const inline = s.llaveEnLinea !== false;
+        for (const f of s.archivos) {
+          const parsed = core.parseNdjson(new TextDecoder().decode(await readFile(f.nombre)), inline);
+          const recs = parsed.records.map((r) => ({ value: r.value, pk: r.key }));
+          for (let i = 0; i < recs.length; i += BACKUP_BATCH) {
+            await backupPutBatch(db, name, recs.slice(i, i + BACKUP_BATCH), inline);
+            written += Math.min(BACKUP_BATCH, recs.length - i);
+            ui.progress(`Restaurando ${name}: ${written} de ${files.registros}`);
+          }
+        }
+      }
+      return { ok: true, written };
+    } finally {
+      db.close();
+    }
+  }
+
+  function renderBackupControls(body) {
+    const core = w.__C_BACKUP_CORE;
+    el("div", "pop-title", "Respaldo absoluto", body);
+    const row = el("div", "", null, body);
+    row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin:4px 0;";
+    const bExp = el("button", "btn-primary", "Exportar respaldo completo", row);
+    const bRes = el("button", "btn-outline", "Restaurar respaldo", row);
+    const bCancel = el("button", "btn-outline", "Cancelar", row);
+    bCancel.style.display = "none";
+    const status = el("div", "", "", body);
+    status.style.cssText = "font-size:12px;margin:2px 0;white-space:pre-wrap;word-break:break-all;";
+    let cancel = false;
+    bCancel.onclick = () => { cancel = true; };
+    const run = async (work, label) => {
+      if (backupRunning) { showToast("Ya hay un respaldo en curso.", true); return; }
+      backupRunning = true;
+      cancel = false;
+      bExp.disabled = bRes.disabled = true;
+      bCancel.style.display = "";
+      const ui = { cancelled: () => cancel, progress: (t) => { status.textContent = t; } };
+      try {
+        status.textContent = `${label}…`;
+        status.textContent = await work(ui);
+      } catch (err) {
+        status.textContent = err && err.name === "AbortError" ? "Sin carpeta elegida: no se hizo nada."
+          : err && err.message === "cancelado" ? "Cancelado: el respaldo quedó incompleto (sin manifest.json) y no sirve para restaurar."
+          : `Error: ${err && err.message}`;
+      } finally {
+        backupRunning = false;
+        bExp.disabled = bRes.disabled = false;
+        bCancel.style.display = "none";
+      }
+    };
+    bExp.onclick = () => run(async (ui) => {
+      const r = await backupExport(ui);
+      return `Respaldo listo en ${r.carpeta}: ${r.exported} registros${r.omitted ? ` · ${r.omitted} omitidos (no son JSON; están listados en manifest.json)` : ""}. Último respaldo: ${core.describeLastBackup({ fecha: new Date().toISOString(), registros: r.exported })}`;
+    }, "Exportando");
+    bRes.onclick = () => run(async (ui) => {
+      const r = await backupRestore(ui);
+      return r.ok ? `Restauración lista: ${r.written} registros escritos (mezcla, sin borrar).` : `No se restauró nada:\n- ${r.errors.slice(0, 10).join("\n- ")}`;
+    }, "Restaurando");
+  }
+  // ---- R19 BACKUP END --------------------------------------------------------------------
+
   // R13 — Pantalla «Info». Mismo modal que el resto (modalBackdrop); lo que se pinta lo arma
   // window.__C_INFO_CORE (puro). La versión sale del manifest vía window.__C_VERSION (background.js).
   async function openInfoModal() {
@@ -5474,6 +5688,7 @@
         lines: [
           { label: "Carpeta de respaldo", value: state.backupDirHandle?.name || "ninguna" },
           { label: "Archivo de respaldo", value: backupFileName(state.projectId) },
+          { label: "Último respaldo", value: window.__C_BACKUP_CORE.describeLastBackup(await dbGetSetting("last_backup")) },
           { label: "KMZ / CSV / JSON", value: "van a la carpeta de descargas del navegador" }
         ]
       },
@@ -5511,6 +5726,7 @@
         plain.push(`  ${l.label}: ${l.value}`);
       }
     }
+    renderBackupControls(body);
     el("div", "pop-title", "Notas de versión", body);
     plain.push("Notas de versión");
     if (!notes.length) { el("div", "", "Sin notas registradas.", body).style.fontSize = "12px"; plain.push("  Sin notas registradas."); }
