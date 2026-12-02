@@ -87,6 +87,24 @@
   // R21·C2 — el ancho que toma el panel (nominal, arrastrado, compacto, límites) se decide en
   // una sola función pura de src/table-core.js; acá sólo se le pasan los datos.
   const { drawerWidthFor } = window.__C_TABLE_CORE;
+  // S23: una sola fuente para los modos de color: el valor, el nombre que muestra el toast, el
+  // atajo y (R21·C4) cómo se llama en la leyenda lo que no tiene color propio de ese modo.
+  // Vive acá arriba porque refreshAll —que dibuja la leyenda— puede correr durante el arranque.
+  const COLOR_BY_OPTIONS = [
+    { id: "zone", label: "Zona", hint: "Alt+1", unassigned: "Sin zona" },
+    { id: "supervisor", label: "Supervisor", hint: "Alt+2", unassigned: "Sin supervisor" },
+    { id: "estado", label: "Estado", hint: "Alt+3", unassigned: "Sin estado" },
+    { id: "propio", label: "Color propio", hint: "Alt+4", unassigned: "Sin color" }
+  ];
+  // R21·C4 — leyenda de colores. La lógica es pura (src/legend-core.js); acá sólo se guarda y
+  // se dibuja. El estado (normal / plegada / oculta) se recuerda entre sesiones en el
+  // navegador: es una preferencia de vista, no un dato del proyecto, y no debe entrar al deshacer.
+  const LEGEND_CORE = window.__C_LEGEND_CORE;
+  const LEGEND_STORAGE_KEY = "centrality.legendMode";
+  const readLegendMode = () => {
+    try { return LEGEND_CORE.normalizeLegendMode(w.localStorage.getItem(LEGEND_STORAGE_KEY)); } catch (_) { return "normal"; }
+  };
+  const LEGEND_MODE_LABELS = { normal: "Normal", plegada: "Plegada", oculta: "Oculta" };
   const PANEL_RIGHT_GAP = 10;                                        // .drawer `right`
   const PANEL_FOOTPRINT = PANEL_WIDTH + PANEL_RIGHT_GAP;             // cajón + separación
   const PANEL_CENTER_OFFSET = PANEL_WIDTH / 2 + PANEL_RIGHT_GAP + 4; // centrado del punto
@@ -173,6 +191,7 @@
     lastProjectIdMs = ms;
     return "proj-" + ms;
   }
+  let legend = null;           // R21·C4: la tarjeta; se crea con el resto de la interfaz
   const state = {
     projectId: newProjectId(Date.now()),
     projectName: "Proyecto sin título",
@@ -231,6 +250,7 @@
     lastCheckedPos: -1,
     undoStack: [],
     // Opciones de visualización en mapa
+    legendMode: readLegendMode(), // R21·C4: "normal" | "plegada" | "oculta"
     colorBy: "zone",        // S21: "zone" | "supervisor" | "estado" | "propio"
     hidePoles: false,       // Ocultar pines de postes para editar polígonos cómodamente
     showHulls: true,        // Polígonos D / T / F
@@ -1332,6 +1352,7 @@
   modeBannerAction.style.cssText = "background:rgba(255,255,255,0.22);color:#fff;padding:3px 9px;font-size:11px;";
 
   const toastEl = el("div", "toast");
+  legend = el("div", "legend hidden");
   const modalBackdrop = el("div", "modal-backdrop hidden");
   const fab = el("button", "fab hidden", "☰");
 
@@ -1431,6 +1452,10 @@
     modeBanner.style.left = `${centerX}px`;
     modeBanner.style.top = `${topPx + 46}px`;
     toastEl.style.left = `${centerX}px`;
+    // La leyenda va abajo a la izquierda del mapa, sobre la escala (≈ 34 px), lejos de la
+    // barra de herramientas (arriba) y del buscador de GNAT (arriba a la derecha).
+    legend.style.left = `${Math.max(12, Math.round(rect.left) + 12)}px`;
+    legend.style.bottom = `${Math.max(44, Math.round(w.innerHeight - rect.bottom) + 44)}px`;
   }
 
   try {
@@ -3549,6 +3574,7 @@
     renderFilterChips();
     renderTable();
     rebuildOverlayLayers();
+    renderLegend();
   }
 
   // =========================================================================
@@ -4469,6 +4495,72 @@
     showToast(`Color por: ${opt ? opt.label : mode}`);
   }
 
+  // R21·C4 — leyenda del modo de color activo. Qué entradas, cuántos y en qué orden lo decide
+  // buildLegend (puro, probado); el color de cada punto sale de getPointColor, el mismo que
+  // pinta el mapa. Sólo se vuelve a dibujar cuando algo cambió.
+  const legendCatalog = () => {
+    const pick = (items) => items.filter((x) => isHex(x.color)).map((x) => ({ label: x.name, color: x.color }));
+    if (state.colorBy === "zone") return pick([...state.zones.values()]);
+    if (state.colorBy === "supervisor") return pick([...state.supervisors.values()]);
+    if (state.colorBy === "estado") return pick([...state.statuses.values()]);
+    return [];
+  };
+  let legendSig = "";
+  function renderLegend() {
+    if (!legend) return;
+    if (state.legendMode === "oculta") {
+      legend.classList.add("hidden");
+      legendSig = "";
+      return;
+    }
+    const opt = COLOR_BY_OPTIONS.find((o) => o.id === state.colorBy) || COLOR_BY_OPTIONS[0];
+    const entries = LEGEND_CORE.buildLegend({
+      features: getFilteredPoints(),
+      getColor: getPointColor,
+      catalog: legendCatalog(),
+      openingColor: state.colorBy === "propio" ? null : OPENING_COLOR,
+      unassignedColor: UNASSIGNED_ZONE_COLOR,
+      unassignedLabel: opt.unassigned
+    });
+    legend.classList.toggle("hidden", entries.length === 0);
+    const sig = `${state.legendMode}|${state.colorBy}|${entries.map((e) => `${e.color}:${e.label}:${e.count}`).join(",")}`;
+    if (sig === legendSig) return;
+    legendSig = sig;
+    legend.replaceChildren();
+    legend.classList.toggle("folded", state.legendMode === "plegada");
+    const head = el("button", "legend-head", "", legend);
+    head.type = "button";
+    if (state.legendMode === "plegada") {
+      // Una línea de puntos de color; el detalle queda en el title y en un clic.
+      for (const e of entries) el("span", "dot", "", head).style.background = e.color;
+      head.title = `Leyenda · ${opt.label}: ${entries.map((e) => `${e.label} ${e.count}`).join(" · ")} (clic: desplegar · L: ocultar)`;
+      head.onclick = () => setLegendMode("normal");
+      return;
+    }
+    el("span", "", opt.label, head);
+    head.title = "Plegar la leyenda (L)";
+    head.onclick = () => setLegendMode("plegada");
+    const close = el("button", "legend-close", "×", legend);
+    close.type = "button";
+    close.title = "Ocultar la leyenda (se reactiva con L o desde Vista)";
+    close.onclick = () => setLegendMode("oculta");
+    for (const e of entries) {
+      const row = el("div", "legend-row", "", legend);
+      el("span", "dot", "", row).style.background = e.color;
+      const label = el("span", "legend-label", e.label, row);
+      label.title = e.label;
+      el("span", "legend-count", String(e.count), row);
+    }
+  }
+
+  function setLegendMode(mode) {
+    state.legendMode = LEGEND_CORE.normalizeLegendMode(mode);
+    try { w.localStorage.setItem(LEGEND_STORAGE_KEY, state.legendMode); } catch (_) {}
+    closePopover();
+    renderLegend();
+    showToast(`Leyenda de colores: ${LEGEND_MODE_LABELS[state.legendMode]}`);
+  }
+
   function setLabelContent(mode) {
     state.labelContent = mode;
     styleCache = new WeakMap();
@@ -4493,6 +4585,7 @@
       { kind: "sep" },
       { kind: "title", label: "Aspecto del punto" },
       { label: "Color por", hint: "Alt+1..4", items: COLOR_BY_OPTIONS.map((o) => ({ kind: "radio", label: o.label, hint: o.hint, active: state.colorBy === o.id, pick: () => setColorBy(o.id) })) },
+      { label: "Leyenda de colores", hint: "L", items: LEGEND_CORE.LEGEND_MODES.map((m) => ({ kind: "radio", label: LEGEND_MODE_LABELS[m], active: state.legendMode === m, pick: () => setLegendMode(m) })) },
       { label: "Texto en el mapa", hint: "Alt+Shift+1..4", items: LABEL_CONTENT_OPTIONS.map((o) => ({ kind: "radio", label: o.label, hint: o.hint, active: state.labelContent === o.id, pick: () => setLabelContent(o.id) })) },
       { label: "Visibilidad de etiquetas", items: [
         { kind: "radio", label: "Al acercar zoom", active: state.labelMode === "cerca", pick: () => setLabelMode("cerca") },
@@ -6901,12 +6994,6 @@
   // S23: una sola fuente para las dos familias de aspecto: el valor, el nombre que muestra
   // el toast y el atajo. Antes el id vivía en un array, el rótulo en el menú y el atajo en
   // otro lado — tres lugares que se desincronizan a la primera opción nueva.
-  const COLOR_BY_OPTIONS = [
-    { id: "zone", label: "Zona", hint: "Alt+1" },
-    { id: "supervisor", label: "Supervisor", hint: "Alt+2" },
-    { id: "estado", label: "Estado", hint: "Alt+3" },
-    { id: "propio", label: "Color propio", hint: "Alt+4" }
-  ];
   const LABEL_CONTENT_OPTIONS = [
     { id: "numero", label: "N°", hint: "Alt+Shift+1" },
     { id: "codigo", label: "Código de poste", hint: "Alt+Shift+2" },
@@ -6932,6 +7019,10 @@
     }
     if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "h" && !inInput) {
       toggleHidePoles();
+      return;
+    }
+    if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "l" && !inInput) {
+      setLegendMode(LEGEND_CORE.nextLegendMode(state.legendMode));
       return;
     }
     if (ev.key === "Escape") {
