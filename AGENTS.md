@@ -69,3 +69,28 @@ cómo se resuelve. Quien investiga y recomienda lo técnico es el agente.
 2. Corré el mismo chequeo contra el build anterior y confirmá que falla.
 3. Revisá que la documentación afectada siga diciendo la verdad.
 4. Nombrá lo que quedó sin verificar, en vez de omitirlo.
+
+## Contra la entropía arquitectónica
+
+Cada decisión local puede ser razonable y el conjunto empeorar. Estas reglas existen para que cada
+cambio deje el sistema más coherente, no sólo la tarea cumplida.
+
+- **Reemplazar, no rodear.** Al corregir, se retira la implementación vieja con sus referencias,
+  comentarios y documentación. Nada de capas de compatibilidad, fallbacks ni parches para sostener
+  lo que no debió existir, salvo que el humano lo pida o haya datos guardados que migrar.
+- **Buscar antes de crear.** Un componente, validador, selector o estado nuevo se justifica por
+  escrito (qué existente se buscó y por qué no sirve). Si ya hay dueño de la regla, se consume.
+- **Éxito = comportamiento observable de punta a punta**, verificado contra el pedido original del
+  humano, no «todas las tareas tachadas». Lo que quedó en 60-80 % se dice como tal.
+- **Subagentes con el panorama:** objetivo general, interfaces, dependencias y criterio de
+  aceptación; la integración la verifica quien delegó, no cada pieza por separado.
+- **Revisar contra el requisito, no contra el código.** Quien revisa recibe el mensaje original del
+  humano y ejecuta la función; la revisión de calidad y la de resultado son distintas.
+- **La documentación y los resúmenes no son la verdad.** Se distingue lo propuesto de lo
+  implementado, se borra lo viejo y toda suposición se contrasta con el código o la ejecución.
+- **Cada retroalimentación del humano que cambia una decisión supera a la anterior:** se corrige en
+  el único lugar donde vive la regla y se retira lo anterior, en vez de acumular excepciones.
+- **Limpieza en cada pasada.** Al tocar un archivo o construir, lo muerto que se detecte (código sin
+  usar, comentarios obsoletos, builds viejos) se quita o se anota; no se arrastra.
+- **Versiones viejas no se acumulan** ni en disco ni en contexto: en `build-versions/` se conservan
+  la versión actual y la anterior; el resto se borra tras un build verde. No se relee lo viejo.
