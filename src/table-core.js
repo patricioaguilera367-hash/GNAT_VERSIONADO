@@ -194,5 +194,17 @@
     return { unionNetworkPoles, networkPoleRow, selectNetworkPoles, getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible };
   };
 
-  window.__C_TABLE_CORE = { createTableCore };
+  // R21·C2 — ancho del panel de la tabla. Función pura y único dueño de los límites:
+  // mínimo fijo, máximo = ancho de la ventana menos un margen. En compacta el ancho es
+  // fijo (`compactWidth`) y lo arrastrado se ignora; en normal manda lo arrastrado y, sin
+  // arrastre, el nominal de la app.
+  const PANEL_MIN_WIDTH = 260;
+  const PANEL_VIEWPORT_MARGIN = 40;
+  const drawerWidthFor = ({ compact, compactWidth, draggedWidth, viewportWidth, nominal }) => {
+    const max = Math.max(PANEL_MIN_WIDTH, viewportWidth - PANEL_VIEWPORT_MARGIN);
+    const want = compact ? compactWidth : (draggedWidth || nominal);
+    return Math.max(PANEL_MIN_WIDTH, Math.min(max, want));
+  };
+
+  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH };
 })();

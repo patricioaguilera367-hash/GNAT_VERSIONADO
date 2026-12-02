@@ -408,7 +408,8 @@ check(
 );
 check(
   'S25: en compacto sólo quedan las columnas que identifican el punto',
-  /if \(state\.compactTable\) \{[\s\S]{0,240}c\.id === "codigo"/.test(appSrc),
+  /if \(state\.compactTable\) \{[\s\S]{0,240}COMPACT_COLUMN_IDS/.test(appSrc)
+    && /COMPACT_COLUMN_IDS = \["check", "numero", "codigo"\]/.test(appSrc),
   'la vista compacta no filtra columnas'
 );
 check(
@@ -417,9 +418,9 @@ check(
   'el tirador no ensancha el panel hacia la izquierda'
 );
 check(
-  'S25: el doble clic del tirador conmuta la vista compacta',
-  /tableGrip\.ondblclick/.test(appSrc),
-  'el tirador no tiene doble clic'
+  'S25/R21: el doble clic del tirador vuelve al ancho estándar y un control propio conmuta la compacta',
+  /tableGrip\.ondblclick/.test(appSrc) && /btnCompact\.onclick = \(\) => setCompactTable\(/.test(appSrc),
+  'el tirador no tiene doble clic o la compacta no tiene control'
 );
 check(
   'S25: la nube del renglón conserva lo que salió de las columnas',
@@ -442,7 +443,8 @@ check(
 check(
   'S25: el ancho del panel se recuerda y se clampa al viewport',
   /state\.drawerWidth = drawer\.getBoundingClientRect\(\)\.width/.test(appSrc)
-    && /Math\.min\(state\.drawerWidth, Math\.max\(260, w\.innerWidth - 40\)\)/.test(appSrc),
+    && /drawer\.style\.width = panelWidthPx\(state\.drawerWidth\)/.test(appSrc)
+    && /Math\.max\(PANEL_MIN_WIDTH, viewportWidth - PANEL_VIEWPORT_MARGIN\)/.test(tableCoreSrc),
   'el ancho no se recuerda o no se adapta al achicar la ventana'
 );
 

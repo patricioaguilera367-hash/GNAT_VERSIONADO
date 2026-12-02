@@ -84,6 +84,9 @@
   // src/styles.js y se expone como window.__PANEL_WIDTH. Acá sólo se deriva; el CSS
   // del cajón y estos offsets ya no pueden quedar desincronizados.
   const PANEL_WIDTH = window.__PANEL_WIDTH;
+  // R21·C2 — el ancho que toma el panel (nominal, arrastrado, compacto, límites) se decide en
+  // una sola función pura de src/table-core.js; acá sólo se le pasan los datos.
+  const { drawerWidthFor } = window.__C_TABLE_CORE;
   const PANEL_RIGHT_GAP = 10;                                        // .drawer `right`
   const PANEL_FOOTPRINT = PANEL_WIDTH + PANEL_RIGHT_GAP;             // cajón + separación
   const PANEL_CENTER_OFFSET = PANEL_WIDTH / 2 + PANEL_RIGHT_GAP + 4; // centrado del punto
@@ -126,13 +129,22 @@
   const CODE_COLUMN_MIN = 140;
   const tableMinWidth = (cols) =>
     cols.reduce((n, c) => n + (parseInt(c.width, 10) || 0), 0) + CODE_COLUMN_MIN;
+  // R21·C2 — la vista compacta muestra sólo estas columnas y su ancho está FIJO a ellas:
+  // las que tienen ancho propio, más lo que necesita el código con sus chips (la columna
+  // elástica) y el marco del panel (borde + barra de desplazamiento).
+  const COMPACT_COLUMN_IDS = ["check", "numero", "codigo"];
+  const COMPACT_CODE_WIDTH = 190;
+  const DRAWER_CHROME_WIDTH = 18;
+  const compactPanelWidth = () =>
+    TABLE_COLUMNS.filter(c => COMPACT_COLUMN_IDS.includes(c.id))
+      .reduce((n, c) => n + (parseInt(c.width, 10) || 0), 0) + COMPACT_CODE_WIDTH + DRAWER_CHROME_WIDTH;
   // S18: el orden de las columnas es dato del proyecto, no del código. Una columna que
   // la lista guardada no conoce (recién agregada) entra al final en vez de desaparecer.
   const orderedTableColumns = () => {
     // S25: en vista compacta sólo quedan las dos columnas que identifican un punto.
     // Va acá y no en renderTable porque el orden es la única fuente de columnas.
     if (state.compactTable) {
-      return TABLE_COLUMNS.filter(c => c.id === "check" || c.id === "numero" || c.id === "codigo");
+      return TABLE_COLUMNS.filter(c => COMPACT_COLUMN_IDS.includes(c.id));
     }
     const byId = new Map(TABLE_COLUMNS.map(c => [c.id, c]));
     const seen = new Set();
@@ -1227,6 +1239,12 @@
   const btnPrev = el("button", "", "◀", stepper);
   const stepLabel = el("span", "", "0/0", stepper);
   const btnNext = el("button", "", "▶", stepper);
+  // R21·C2 — la vista compacta (N° y Código) se activa desde un control visible; antes sólo
+  // se alcanzaba con un doble clic sobre una esquina que nadie veía.
+  const btnCompact = el("button", "icon-btn", "", searchRow);
+  btnCompact.innerHTML = iconHtml("table", 14);
+  btnCompact.title = "Vista compacta (N° y Código)";
+  btnCompact.setAttribute("aria-pressed", "false");
 
   const searchMissingNote = el("div", "search-missing-note hidden", null, drawerHead);
   const filterChips = el("div", "filter-chips", null, drawerHead);
@@ -1242,15 +1260,25 @@
   // la derecha y se dibuja al final del contenido desplazable, así que se iba con el
   // scroll en vez de quedarse quieta en la esquina.
   const tableGrip = el("div", "table-grip", null, drawer);
-  tableGrip.title = "Arrastrar hacia la izquierda para ensanchar · doble clic para vista compacta";
+  tableGrip.title = "Arrastrar para ajustar el ancho · doble clic: ancho estándar";
+  // R21·C2 — ancho del panel: una función, un dueño (table-core). `dragged` es el ancho que
+  // el humano está arrastrando; sin él, en normal es el nominal y en compacta el fijo.
+  const panelWidthPx = (dragged) => drawerWidthFor({
+    compact: state.compactTable,
+    compactWidth: compactPanelWidth(),
+    draggedWidth: dragged,
+    viewportWidth: w.innerWidth,
+    nominal: PANEL_WIDTH
+  }) + "px";
   tableGrip.onpointerdown = (ev) => {
+    // La compacta tiene ancho fijo: no hay redimensionado libre.
+    if (state.compactTable) return;
     ev.preventDefault();
     const startX = ev.clientX;
     const startW = drawer.getBoundingClientRect().width;
     const move = (e2) => {
-      const max = w.innerWidth - 40;
       // Arrastrar a la izquierda suma ancho; el borde derecho no se mueve.
-      drawer.style.width = Math.max(260, Math.min(max, startW + (startX - e2.clientX))) + "px";
+      drawer.style.width = panelWidthPx(startW + (startX - e2.clientX));
     };
     const up = () => {
       doc.removeEventListener("pointermove", move);
@@ -1266,19 +1294,32 @@
   // S25: al achicar la ventana el panel se clampa al viewport, pero el ancho preferido no
   // se pierde: al volver a agrandar recupera el tamaño que el humano eligió.
   const applyDrawerWidth = () => {
-    if (!state.drawerWidth) return;
-    drawer.style.width = Math.min(state.drawerWidth, Math.max(260, w.innerWidth - 40)) + "px";
+    drawer.style.width = panelWidthPx(state.drawerWidth);
   };
   applyDrawerWidth();
   w.addEventListener("resize", applyDrawerWidth);
 
+  // Doble clic = ancho nominal de la app (el mismo con el que arranca).
   tableGrip.ondblclick = (ev) => {
     ev.preventDefault();
     ev.stopPropagation();
-    state.compactTable = !state.compactTable;
-    refreshAll();
-    showToast(state.compactTable ? "Vista compacta: N° y Código" : "Vista completa");
+    state.drawerWidth = null;
+    applyDrawerWidth();
+    showToast("Ancho estándar del panel");
   };
+  // Cambiar de vista siempre parte del ancho de esa vista: compacta = fijo, normal = nominal.
+  // Lo arrastrado antes se descarta, así volver a normal no deja el último ancho.
+  const setCompactTable = (on) => {
+    state.compactTable = on;
+    state.drawerWidth = null;
+    tableGrip.hidden = on;
+    btnCompact.classList.toggle("active-pill", on);
+    btnCompact.setAttribute("aria-pressed", String(on));
+    applyDrawerWidth();
+    refreshAll();
+    showToast(on ? "Vista compacta: N° y Código" : "Vista completa");
+  };
+  btnCompact.onclick = () => setCompactTable(!state.compactTable);
   const table = el("table", "", null, tableWrap);
   const colgroup = el("colgroup", "", null, table);
   const thead = el("thead", "", null, table);
