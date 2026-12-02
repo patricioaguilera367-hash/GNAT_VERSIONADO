@@ -3530,7 +3530,11 @@
     showToast(zoneId ? `Asignados ${indices.length} elemento(s) a ${state.zones.get(zoneId)?.name || zoneId}.` : "Zona quitada.");
   }
 
-  function assignCustomColorToIndices(indices, hexColor) {
+  // `live`: continuación de un arrastre del selector de color nativo; el primer cambio ya
+  // dejó su punto de deshacer y el resto no apila uno por cada movimiento.
+  function assignCustomColorToIndices(indices, hexColor, live = false) {
+    if (!indices.length) return;
+    if (!live) pushUndoSnapshot(hexColor ? "Cambio de color" : "Sin color");
     for (const idx of indices) {
       const f = state.points[idx];
       if (f) f.set("colorPersonalizado", hexColor || "");
@@ -4091,7 +4095,7 @@
       };
 
       const bColor = el("button", "pop-item", "🎨 Color de referencia (opcional) ▾", pop);
-      bColor.onclick = () => openColorPickerPopover(bColor, "#00C853", (c) => assignCustomColorToIndices(selectedVisibleIndices(), c), true, true);
+      bColor.onclick = () => openColorPickerPopover(bColor, "#00C853", (c, live) => assignCustomColorToIndices(selectedVisibleIndices(), c, live), true, true);
 
       el("div", "pop-sep", null, pop);
       el("div", "pop-title", "Responsable (opcional)", pop);
@@ -4139,7 +4143,7 @@
       bZone.onclick = () => openAssignZonePopover(bZone);
 
       const bColor = el("button", "pop-item", "🎨 Color de referencia ▾", pop);
-      bColor.onclick = () => openColorPickerPopover(bColor, getPointColor(f), (c) => assignCustomColorToIndices(selectedVisibleIndices(), c), false, true);
+      bColor.onclick = () => openColorPickerPopover(bColor, getPointColor(f), (c, live) => assignCustomColorToIndices(selectedVisibleIndices(), c, live), false, true);
 
       el("div", "pop-sep", null, pop);
       const bDel = el("button", "pop-item", "🗑 Eliminar", pop);
@@ -4186,14 +4190,21 @@
       inp.type = "color";
       inp.style.cssText = "width:34px;height:28px;padding:1px;border-radius:6px;border:1px solid var(--border);";
       inp.value = isHex(currentColor) ? currentColor : "#00C853";
-      inp.oninput = () => onPick(inp.value);
+      let dragging = false;
+      inp.oninput = () => { onPick(inp.value, dragging); dragging = true; };
       const bApply = el("button", "btn-primary", "Aplicar", customRow);
       bApply.style.cssText = "flex:1;justify-content:center;padding:4px 8px;font-size:11px;";
       bApply.onclick = () => { rememberRecentColor(inp.value); onPick(inp.value); closePopover(); };
 
       if (allowReset) {
-        const bReset = el("button", "pop-item", "↺ Usar color de zona", pop);
+        // «Sin color»: borra el color personalizado; el punto vuelve al color de su modo.
+        const bReset = el("button", "pop-item", "", pop);
         bReset.style.marginTop = "4px";
+        bReset.title = "Sin color: quita el color personalizado";
+        bReset.setAttribute("aria-label", "Sin color");
+        const none = el("span", "swatch swatch-none", "", bReset);
+        none.style.cssText = "background:#fff;position:relative;overflow:hidden;";
+        el("span", "", "Sin color", bReset);
         bReset.onclick = () => { onPick(""); closePopover(); };
       }
     }, anchorAbove);

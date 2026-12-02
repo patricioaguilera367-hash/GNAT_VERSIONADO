@@ -47,7 +47,8 @@ const SUITES = [
   { name: "network poles", cmd: ["tools/harness/network-poles-check.mjs", "."] },
   { name: "info", cmd: ["tools/harness/info-check.mjs", "."] },
   { name: "dead code", cmd: ["tools/harness/dead-code-check.mjs", "."] },
-  { name: "poly vertex", cmd: ["tools/harness/poly-vertex-check.mjs"] }
+  { name: "poly vertex", cmd: ["tools/harness/poly-vertex-check.mjs"] },
+  { name: "clear color", cmd: ["tools/harness/clear-color-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {
