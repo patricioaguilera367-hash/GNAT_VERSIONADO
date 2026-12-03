@@ -1416,7 +1416,7 @@
   // la derecha y se dibuja al final del contenido desplazable, así que se iba con el
   // scroll en vez de quedarse quieta en la esquina.
   const tableGrip = el("div", "table-grip", null, drawer);
-  tableGrip.title = "Arrastrar para ajustar el ancho · doble clic: ancho estándar";
+  tableGrip.title = "Arrastrar para ensanchar · doble clic: vista compacta";
   // R21·C2 — ancho del panel: una función, un dueño (table-core). `dragged` es el ancho que
   // el humano está arrastrando; sin él, en normal es el nominal y en compacta el fijo.
   const panelWidthPx = (dragged) => drawerWidthFor({
@@ -1453,14 +1453,6 @@
   applyDrawerWidth();
   w.addEventListener("resize", applyDrawerWidth);
 
-  // Doble clic = ancho nominal de la app (el mismo con el que arranca).
-  tableGrip.ondblclick = (ev) => {
-    ev.preventDefault();
-    ev.stopPropagation();
-    state.drawerWidth = null;
-    applyDrawerWidth();
-    showToast("Ancho estándar del panel");
-  };
   // Cambiar de vista siempre parte del ancho de esa vista: compacta = fijo, normal = nominal.
   // Lo arrastrado antes se descarta, así volver a normal no deja el último ancho.
   const setCompactTable = (on) => {
@@ -1473,6 +1465,12 @@
     showToast(on ? "Vista compacta: N° y Código" : "Vista completa");
   };
   btnCompact.onclick = () => setCompactTable(!state.compactTable);
+  // R23·T23a: doble clic sobre la esquina = alternar la vista compacta (la función rápida de siempre).
+  tableGrip.ondblclick = (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    setCompactTable(!state.compactTable);
+  };
   const table = el("table", "", null, tableWrap);
   const colgroup = el("colgroup", "", null, table);
   const thead = el("thead", "", null, table);
@@ -2104,6 +2102,23 @@
     renderTable();
     rebuildOverlayLayers();
     tbody.querySelector(`tr[data-idx="${index}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
+  // R23·T23d: clic simple en una fila. Si el punto ya está a la vista no se mueve nada; si
+  // está fuera (contando que el cajón tapa el lado derecho) se centra SIN cambiar el zoom.
+  function panIfOutsideView(index) {
+    const xy = getFeatureCoordinates(state.points[index]);
+    const view = map.getView();
+    const size = map.getSize();
+    const res = view.getResolution();
+    if (!xy || !size || !Number.isFinite(res)) return;
+    const [minX, minY, maxX, maxY] = view.calculateExtent(size);
+    const drawerOffset = state.drawerOpen && !state.collapsed ? PANEL_CENTER_OFFSET : 0;
+    const margin = 16 * res; // el punto entero, no su borde
+    const inside = xy[0] >= minX + margin && xy[0] <= maxX - 2 * drawerOffset * res - margin
+      && xy[1] >= minY + margin && xy[1] <= maxY - margin;
+    if (inside) return;
+    view.animate({ center: [xy[0] + drawerOffset * res, xy[1]], duration: 250 });
   }
 
   function fitPoints(indices) {
@@ -3402,6 +3417,18 @@
         eq.textContent = eptTxt || eqType;
         mainLine.appendChild(eq);
       }
+      // R23·T23d: centrar con zoom es una acción explícita y descubrible: aparece al pasar
+      // el mouse por la fila. No toca la selección (detiene la propagación).
+      const locate = doc.createElement("button");
+      locate.type = "button";
+      locate.className = "row-locate";
+      locate.title = "Centrar en el mapa (Alt+clic)";
+      locate.setAttribute("aria-label", "Centrar en el mapa");
+      locate.innerHTML = iconHtml("crosshair", 13);
+      locate.onmousedown = (ev) => ev.stopPropagation();
+      locate.onclick = (ev) => { ev.stopPropagation(); navigateTo(idx); };
+      locate.ondblclick = (ev) => ev.stopPropagation();
+      mainLine.appendChild(locate);
       tdCode.appendChild(mainLine);
 
       // Sub-línea discreta para metadata secundaria (S/E, observaciones, color propio) sin truncar en "..."
@@ -3536,10 +3563,18 @@
         tr.appendChild(cell);
       }
 
-      // S24: el clic selecciona y NO mueve el mapa. Antes cada clic arrastraba la vista.
-      // Centrar queda como acción deliberada: doble clic abre la ficha, «Encuadrar» en la
-      // barra de selección y las flechas del teclado siguen centrando.
-      // Clic = reemplaza, Ctrl/Cmd = suma o resta, Shift = rango contiguo sobre lo visible.
+      // R23·T23b: dos conceptos. `state.selected` = casillas (barra y acciones); el clic simple
+      // sólo fija la selección SUAVE (`state.focused`: sombreado de fila y punto resaltado en
+      // el mapa) y no toca las casillas. Ctrl/Cmd alterna una casilla; Shift suma el rango
+      // desde el último punto tocado (incluido) sobre lo visible.
+      // R23·T23d: el clic simple no hace zoom: sólo panea sin cambiar el zoom si el punto
+      // quedó fuera de la vista. Centrar con zoom es explícito: Alt+clic o el botón de mira.
+      // R23·T23c: con Shift/Ctrl el mousedown se cancela para que el navegador no arranque
+      // una selección de texto que se solapa con la selección de filas.
+      tr.onmousedown = (ev) => {
+        if (ev.target.closest && ev.target.closest("input, button")) return;
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault();
+      };
       tr.onclick = (ev) => {
         const plainClick = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey;
         const vis = visibleIndexSet();
@@ -3554,19 +3589,18 @@
         };
         if (ev.shiftKey && extendTo(idx)) {
           // rango tomado de lo visible, así no entra un punto que el filtro esconde
-        } else if (ev.ctrlKey || ev.metaKey) {
+        } else if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+          // Ctrl/Cmd (o Shift sin ancla) alterna la casilla del punto tocado.
           if (state.selected.has(idx)) state.selected.delete(idx);
           else state.selected.add(idx);
           state.lastTouchedIdx = idx;
         } else {
-          state.selected.clear();
-          state.selected.add(idx);
           state.lastTouchedIdx = idx;
         }
         state.focused = idx;
         refreshAll();
-        // S26: clic simple = elegir un poste y verlo; Ctrl/Shift arman una selección múltiple sin mover la vista.
-        if (plainClick) navigateTo(idx);
+        if (ev.altKey) navigateTo(idx);
+        else if (plainClick) panIfOutsideView(idx);
       };
       tr.ondblclick = (ev) => { ev.stopPropagation(); openEditPointModal(idx); };
       tr.oncontextmenu = (ev) => {

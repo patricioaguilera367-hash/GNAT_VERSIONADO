@@ -93,25 +93,27 @@ const rule = (src, sel) => {
 const grip = rule(styles, ".table-grip");
 check("existe la regla .table-grip", Boolean(grip));
 if (grip) {
-  check("la agarradera ya no es un cuadrado de 14×14", !/width:\s*14px/.test(grip) && !/height:\s*14px/.test(grip));
-  check("la agarradera cubre todo el alto del lado izquierdo (top:0 y bottom:0)", /top:\s*0/.test(grip) && /bottom:\s*0/.test(grip));
-  check("la agarradera pegada al borde izquierdo (left:0)", /left:\s*0/.test(grip));
-  const wpx = Number((grip.match(/width:\s*(\d+)px/) || [])[1]);
-  check("el ancho de la agarradera es agarrable (6–12 px)", wpx >= 6 && wpx <= 12, `width=${wpx}`);
-  check("cursor de redimensionar horizontal", /cursor:\s*(ew-resize|col-resize)/.test(grip));
+  // R23·T23a: la esquina clásica de abajo a la izquierda, 14×14, sin barra de borde.
+  check("la agarradera es un cuadrado de 14×14", /width:\s*14px/.test(grip) && /height:\s*14px/.test(grip));
+  check("la agarradera NO es una barra de borde (sin top:0)", !/top:\s*0/.test(grip));
+  check("la agarradera va abajo a la izquierda (left:2px, bottom:2px)", /left:\s*2px/.test(grip) && /bottom:\s*2px/.test(grip));
+  check("cursor nesw-resize (diagonal)", /cursor:\s*nesw-resize/.test(grip));
+  check("trama diagonal de la esquina", /repeating-linear-gradient\(45deg/.test(grip));
 }
-check("la agarradera se ve en reposo (marca propia ::after)", /\.table-grip::after\s*\{[^}]*(background|border)/.test(styles));
+check("no quedan ::before/::after de la barra", !/\.table-grip::(before|after)/.test(styles));
 check("app.js no bloquea el arrastre en compacta", !/if \(state\.compactTable\) return;/.test(app) && !/tableGrip\.hidden = on/.test(app));
-check("la agarradera se resalta al pasar el mouse", /\.table-grip:hover[^{]*\{[^}]*(background|opacity)/.test(styles));
+check("la agarradera se resalta al pasar el mouse", /\.table-grip:hover[^{]*\{[^}]*opacity/.test(styles));
 check("el cajón sigue usando PANEL_WIDTH (un dueño)", /width: ' \+ PANEL_WIDTH \+ 'px/.test(styles));
 
 // --- 4) cableado --------------------------------------------------------------------
 const down = bodyAfter(app, "tableGrip.onpointerdown = (ev) => {");
 check("arrastrar la agarradera funciona también en compacta", Boolean(down) && !/if \(state\.compactTable\) return;/.test(down));
 const dbl = bodyAfter(app, "tableGrip.ondblclick = (ev) => {");
-check("doble clic de la agarradera vuelve al ancho nominal",
-  Boolean(dbl) && /state\.drawerWidth = null/.test(dbl) && /applyDrawerWidth\(\)/.test(dbl), dbl ? "" : "sin ondblclick");
-check("el doble clic ya no conmuta la compacta", Boolean(dbl) && !/compactTable/.test(dbl));
+check("doble clic de la agarradera alterna la vista compacta (R23·T23a)",
+  Boolean(dbl) && /setCompactTable\(!state\.compactTable\)/.test(dbl), dbl ? "" : "sin ondblclick");
+check("el doble clic ya no restablece el ancho estándar ni avisa", Boolean(dbl) && !/Ancho estándar/.test(dbl) && !/drawerWidth = null/.test(dbl));
+check("el tooltip de la agarradera anuncia arrastrar y doble clic compacta",
+  app.includes("Arrastrar para ensanchar · doble clic: vista compacta"));
 check("la vista compacta tiene un control visible propio", /btnCompact/.test(app) && /setCompactTable\(/.test(app));
 
 const setBody = bodyAfter(app, "const setCompactTable = (on) => {");
@@ -131,5 +133,5 @@ if (setBody) {
   check("el cambio reaplica el ancho y refresca", calls.includes("apply") && calls.includes("refresh"));
 }
 
-console.log(JSON.stringify({ check: "drawer-width R21·C2", build: dir, pass, fail }, null, 2));
+console.log(JSON.stringify({ check: "drawer-width R21·C2 + R23·T23a", build: dir, pass, fail }, null, 2));
 process.exit(fail.length ? 1 : 0);

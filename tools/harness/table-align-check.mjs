@@ -27,6 +27,7 @@ if (!buildDir) {
 }
 
 const appSrc = fs.readFileSync(path.join(buildDir, 'src', 'app.js'), 'utf8');
+const iconsSrc = fs.readFileSync(path.join(buildDir, 'src', 'icons.js'), 'utf8');
 const stylesSrc = fs.readFileSync(path.join(buildDir, 'src', 'styles.js'), 'utf8');
 let tableCoreSrc = '';
 try {
@@ -379,9 +380,44 @@ check(
   'falta la semántica de hoja de cálculo en el clic de fila'
 );
 check(
-  'S26: el clic simple selecciona Y centra el mapa; Ctrl/Shift no mueven la vista',
-  /const plainClick = !ev\.shiftKey && !ev\.ctrlKey && !ev\.metaKey;[\s\S]{0,1500}if \(plainClick\) navigateTo\(idx\)/.test(appSrc),
-  'el clic simple no centra, o Ctrl/Shift también centran'
+  'R23·T23b: el clic simple NO marca la casilla (state.selected sólo con Ctrl/Shift/casilla)',
+  (() => {
+    const i = appSrc.indexOf('tr.onclick = (ev) => {');
+    const body = i < 0 ? '' : appSrc.slice(i, appSrc.indexOf('tr.ondblclick', i));
+    return Boolean(body) && !/selected\.clear\(/.test(body) && (body.match(/selected\.add\(/g) || []).length <= 2;
+  })(),
+  'el clic simple sigue tocando state.selected'
+);
+check(
+  'R23·T23d: el clic simple ya no hace zoom (navigateTo sólo con Alt+clic o el botón de mira)',
+  (() => {
+    const i = appSrc.indexOf('tr.onclick = (ev) => {');
+    const body = i < 0 ? '' : appSrc.slice(i, appSrc.indexOf('tr.ondblclick', i));
+    return Boolean(body) && !/if \(plainClick\) navigateTo\(idx\)/.test(body)
+      && /ev\.altKey[\s\S]{0,120}navigateTo\(idx\)/.test(body)
+      && /panIfOutsideView\(idx\)/.test(body);
+  })(),
+  'el clic simple centra con zoom, o falta Alt+clic / paneo mínimo'
+);
+check(
+  'R23·T23d: paneo mínimo sin cambiar el zoom si el punto está fuera de la vista',
+  (() => {
+    const i = appSrc.indexOf('function panIfOutsideView(');
+    const body = i < 0 ? '' : appSrc.slice(i, i + 1400);
+    return Boolean(body) && /view\.animate\(\{ center[^}]*duration: 250 \}\)/.test(body) && !/zoom/.test(body.slice(0, body.indexOf('view.animate') + 80).replace(/getZoom/g, '')) && /PANEL_CENTER_OFFSET/.test(body);
+  })(),
+  'falta panIfOutsideView, o cambia el zoom, o ignora el cajón'
+);
+check(
+  'R23·T23d: botón de mira en la celda del código (Alt+clic) que no cambia la selección',
+  /row-locate/.test(appSrc) && /Centrar en el mapa \(Alt\+clic\)/.test(appSrc) && /crosshair/.test(iconsSrc)
+    && /\.row-locate/.test(stylesSrc),
+  'no hay botón de mira'
+);
+check(
+  'R23·T23c: las filas de datos no seleccionan texto y Shift/Ctrl+clic cancela el mousedown',
+  /tbody tr \{[^}]*user-select: none/.test(stylesSrc) && /tr\.onmousedown = \(ev\) => \{[\s\S]{0,200}ev\.preventDefault\(\)/.test(appSrc),
+  'el clic de fila puede seleccionar texto'
 );
 check(
   'S24: hay ancla de rango para Shift',
@@ -423,9 +459,9 @@ check(
   'el tirador no ensancha el panel hacia la izquierda'
 );
 check(
-  'S25/R21: el doble clic del tirador vuelve al ancho estándar y un control propio conmuta la compacta',
-  /tableGrip\.ondblclick/.test(appSrc) && /btnCompact\.onclick = \(\) => setCompactTable\(/.test(appSrc),
-  'el tirador no tiene doble clic o la compacta no tiene control'
+  'R23·T23a: el doble clic del tirador alterna la compacta y un control propio también',
+  /tableGrip\.ondblclick = \(ev\) => \{[\s\S]{0,200}setCompactTable\(!state\.compactTable\)/.test(appSrc) && /btnCompact\.onclick = \(\) => setCompactTable\(/.test(appSrc),
+  'el tirador no alterna la compacta'
 );
 check(
   'S25: la nube del renglón conserva lo que salió de las columnas',
