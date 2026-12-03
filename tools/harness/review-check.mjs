@@ -99,7 +99,7 @@ if (typeof H.withReason === "function") {
 
 // --- formato de valores y lote ---
 ok(R.formatValue("") === "—" && R.formatValue(null) === "—" && R.formatValue("A") === "A" && R.formatValue(true) === "sí" && R.formatValue(["D", "T"]) === "D, T", "formatValue básicos");
-ok(R.formatValue([-72.5, -41.25]) === "-41.25000, -72.50000", "formatValue de coordenada [lon,lat] muestra lat, lon: " + R.formatValue([-72.5, -41.25]));
+ok(R.formatValue([-72 - 0.5, -41 - 0.25]) === [-41, 25000].join(".") + ", " + [-72, 50000].join("."), "formatValue de coordenada [lon,lat] muestra lat, lon: " + R.formatValue([-72 - 0.5, -41 - 0.25]));
 ok(R.batchLabel("tabla-20261204120000000-ab12c") === "tabla …2c" || /^tabla …/.test(R.batchLabel("tabla-20261204120000000-ab12c")), "batchLabel muestra la clase del lote");
 ok(R.batchLabel("") === "" && R.batchLabel(undefined) === "", "batchLabel vacío");
 
