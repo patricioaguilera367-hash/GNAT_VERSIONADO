@@ -372,21 +372,6 @@
     return HIGH_CONTRAST_PALETTE[usedColors.size % HIGH_CONTRAST_PALETTE.length];
   };
 
-  const autoAssignHighContrastZones = () => {
-    let i = 0;
-    for (const z of state.zones.values()) {
-      if (z.id === "D") { z.color = ZONE_D_COLOR; continue; }
-      if (z.id === "T") { z.color = "#00C853"; continue; }
-      if (z.id === "F") { z.color = "#FF6D00"; continue; }
-      z.color = HIGH_CONTRAST_PALETTE[i % HIGH_CONTRAST_PALETTE.length];
-      i++;
-    }
-    styleCache = new WeakMap();
-    refreshAll();
-    markDirty();
-    showToast("Paleta automática de alto contraste aplicada a las zonas.");
-  };
-
   // =========================================================================
   // 4. ALMACENAMIENTO LOCAL (IndexedDB: Proyectos + Catálogo GNAT Persistente)
   // =========================================================================
