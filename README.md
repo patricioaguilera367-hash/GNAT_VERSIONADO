@@ -126,6 +126,7 @@ nada.
 | `v13.9.21` | 2026-12-03 17:17 | 13.6.1 | 6 | el tag dice 13.9.21 y el manifest declara 13.6.1 |
 | `v13.9.24` | 2026-12-03 17:51 | 13.6.1 | 6 | el tag dice 13.9.24 y el manifest declara 13.6.1 |
 | `v13.9.27` | 2026-12-03 18:53 | 13.6.1 | 6 | el tag dice 13.9.27 y el manifest declara 13.6.1 |
+| `v13.9.30` | 2026-12-03 19:24 | 13.6.1 | 6 | el tag dice 13.9.30 y el manifest declara 13.6.1 |
 
 ## Anomalías del historial original
 
