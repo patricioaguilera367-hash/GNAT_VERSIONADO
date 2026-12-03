@@ -227,5 +227,8 @@ if (a > 0 && b > a) {
 check("createWritable sólo en writeFileInDir", (app.match(/createWritable\(/g) || []).length === 1);
 if (coreSrc) check("backup-core.js no copia nombres de almacén", !STORES.some((n) => coreSrc.includes(n)));
 
+// Los módulos puros se cargan en `window` (el documento de arriba); `w` es el iframe del mapa y NO los tiene.
+check("app.js lee los módulos desde window, no desde el iframe (w.__C_*)", !/(^|[^A-Za-z0-9_$])w.__C_/.test(app || ""));
+
 if (failures) { console.error(`\n${failures} falla(s)`); process.exit(1); }
 console.log("\nbackup-check verde");

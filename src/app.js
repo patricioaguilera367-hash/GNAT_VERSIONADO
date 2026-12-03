@@ -5568,7 +5568,7 @@
   }
 
   async function backupExport(ui) {
-    const core = w.__C_BACKUP_CORE;
+    const core = window.__C_BACKUP_CORE;
     const folderName = core.backupFolderName(new Date());
     let dir = null;
     // El selector va primero: necesita el gesto del clic, que caduca.
@@ -5627,7 +5627,7 @@
         almacenes[name] = { cantidad: count, llaveEnLinea: inline, clave: keyPath, archivos, omitidos, omitidosTotal };
       }
       const manifest = await core.buildManifest({
-        appVersion: w.__C_VERSION || "desconocida", dbName: DB_NAME, dbVersion: db.version,
+        appVersion: window.__C_VERSION || "desconocida", dbName: DB_NAME, dbVersion: db.version,
         fecha: new Date().toISOString(), almacenes
       }, sha256Hex);
       await writeOut("manifest.json", new TextEncoder().encode(JSON.stringify(manifest, null, 2)));
@@ -5663,7 +5663,7 @@
   }
 
   async function backupRestore(ui) {
-    const core = w.__C_BACKUP_CORE;
+    const core = window.__C_BACKUP_CORE;
     const readFile = await backupPickSource();
     const manifest = JSON.parse(new TextDecoder().decode(await readFile("manifest.json")));
     const db = await openDB();
@@ -5698,7 +5698,7 @@
   }
 
   function renderBackupControls(body) {
-    const core = w.__C_BACKUP_CORE;
+    const core = window.__C_BACKUP_CORE;
     el("div", "pop-title", "Respaldo absoluto", body);
     const row = el("div", "", null, body);
     row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;margin:4px 0;";
