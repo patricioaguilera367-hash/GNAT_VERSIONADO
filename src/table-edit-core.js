@@ -80,6 +80,17 @@
     return { error: "«" + String(raw).trim() + "» no existe en el catálogo (crear entradas no se hace desde la tabla)" };
   };
 
+  // Número escrito a la chilena: «1.234» (miles) y «12,0» / «1.234,5» (coma decimal). Devuelve el texto en
+  // forma máquina («1234», «12», «1234.5»); lo que no tiene esa forma vuelve igual (la validación lo rechaza).
+  const parseNumberCL = (raw) => {
+    const s = String(raw ?? "").replace(/\s+/g, "");
+    let t = null;
+    if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) t = s.replace(/\./g, "").replace(",", ".");
+    else if (/^\d+,\d+$/.test(s)) t = s.replace(",", ".");
+    else return s;
+    return /\./.test(t) && Number(t) % 1 === 0 ? String(Number(t)) : t;
+  };
+
   const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
   const normHex = (v) => {
     const s = String(v).trim();
@@ -93,7 +104,7 @@
   const validateFree = (field, raw) => {
     if (field === "numero") {
       if (isEmpty(raw)) return { value: "" };
-      const s = String(raw).trim();
+      const s = parseNumberCL(raw);
       if (!/^\d+$/.test(s)) return { error: "el número debe ser un entero mayor o igual a 0 (o vacío)" };
       return { value: Number(s) };
     }
@@ -166,5 +177,198 @@
     return { accepted, skipped };
   };
 
-  window.__C_TABLE_EDIT = { COLUMN_FIELD, CATALOG_OF, EDITABLE_FIELDS, canEdit, lockReason, columnSpecs, resolveCatalog, validateFree, fold, plan };
+  // ===== R26 S4 · pegar, rellenar y borrar (todo termina en plan() / applyTableEdits; aquí no se escribe nada) =====
+
+  // Texto de Excel / portapapeles del sistema → filas de celdas. Tolera comillas, comilla escapada (""), saltos de línea y
+  // tabuladores dentro de comillas, CRLF y el salto final que agrega Excel. Una fila vacía intermedia se conserva.
+  const parseTSV = (text) => {
+    const src = String(text ?? "");
+    if (!src) return [];
+    const rows = [];
+    let row = [];
+    let cell = "";
+    let quoted = false;
+    let atStart = true; // al comienzo de una celda: sólo ahí una comilla abre un bloque entrecomillado
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (quoted) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+        } else cell += ch;
+        continue;
+      }
+      if (ch === '"' && atStart) { quoted = true; atStart = false; continue; }
+      if (ch === "\t") { row.push(cell); cell = ""; atStart = true; continue; }
+      if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && src[i + 1] === "\n") i++;
+        row.push(cell);
+        rows.push(row);
+        row = [];
+        cell = "";
+        atStart = true;
+        continue;
+      }
+      cell += ch;
+      atStart = false;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  };
+
+  // Distancia de Levenshtein (único dueño: la usa la propuesta de corrección de catálogo).
+  const editDistance = (a, b) => {
+    const s = String(a ?? "");
+    const t = String(b ?? "");
+    if (s === t) return 0;
+    if (!s.length) return t.length;
+    if (!t.length) return s.length;
+    let prev = Array.from({ length: t.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= s.length; i++) {
+      const cur = [i];
+      for (let j = 1; j <= t.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (s[i - 1] === t[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[t.length];
+  };
+
+  const MAX_DISTANCE = 2;
+  const MIN_SIMILARITY = 0.8;
+  const CREATABLE = { zona: true, estado: true }; // lo que la app ya sabe crear (createZone / createStatus); supervisor no
+
+  // Tres niveles para un valor de catálogo escrito a mano o pegado:
+  //  1 igual salvo mayúsculas, tildes o espacios → { level: 1, entry, changed } (changed: el texto no era el nombre/id exacto)
+  //  2 casi igual (distancia ≤ 2 y ≥ 80 % de parecido, mejor candidato único) → { level: 2, entry, distance }
+  //  3 no existe → { level: 3 }.  Un valor que coincide con varias entradas: { level: 0, error }.
+  const resolveCatalog3 = (list, raw) => {
+    const rows = Array.isArray(list) ? list : [];
+    const exact = resolveCatalog(rows, raw);
+    if (exact.entry) {
+      const t = String(raw ?? "").trim();
+      return { level: 1, entry: exact.entry, changed: t !== exact.entry.id && t !== exact.entry.name };
+    }
+    if (/más de una/.test(exact.error || "")) return { level: 0, error: exact.error };
+    const key = fold(raw);
+    if (!key) return { level: 3 };
+    let best = null;
+    let tied = false;
+    for (const e of rows) {
+      let d = Infinity;
+      for (const label of [e.name, e.id]) {
+        const f = fold(label);
+        if (f) d = Math.min(d, editDistance(key, f));
+      }
+      const longest = Math.max(key.length, ...[e.name, e.id].map((l) => fold(l).length));
+      if (d > MAX_DISTANCE || 1 - d / longest < MIN_SIMILARITY) continue;
+      if (!best || d < best.distance) { best = { entry: e, distance: d }; tied = false; } else if (d === best.distance && best.entry !== e) tied = true;
+    }
+    return best && !tied ? { level: 2, entry: best.entry, distance: best.distance } : { level: 3 };
+  };
+
+  // Matriz pegada + posición → celdas por IDENTIDAD de fila. view: { rowKeys (filas visibles en el orden de la vista:
+  // orden y filtro ya aplicados), columns (columnas visibles), startRow, startCol, rangeRows?, rangeCols? }.
+  // Un solo valor sobre un rango de varias celdas lo rellena. Lo que cae fuera de la tabla no crea puntos: se cuenta en `outside`.
+  const pasteCells = (matrix, view) => {
+    const cells = [];
+    let outside = 0;
+    const m = Array.isArray(matrix) ? matrix : [];
+    const put = (r, c, raw) => {
+      const key = view.rowKeys[r];
+      const column = view.columns[c];
+      if (key === undefined || column === undefined) { outside++; return; }
+      cells.push({ key, column, raw: String(raw ?? "") });
+    };
+    const single = m.length === 1 && m[0].length === 1;
+    const rr = Math.max(1, view.rangeRows || 1);
+    const rc = Math.max(1, view.rangeCols || 1);
+    if (single && rr * rc > 1) {
+      for (let i = 0; i < rr; i++) for (let j = 0; j < rc; j++) put(view.startRow + i, view.startCol + j, m[0][0]);
+    } else {
+      m.forEach((line, i) => line.forEach((raw, j) => put(view.startRow + i, view.startCol + j, raw)));
+    }
+    return { cells, outside };
+  };
+
+  // Relleno (arrastrar el control de la esquina): repite el patrón del rango origen hacia abajo o a la derecha.
+  // spec: { rowKeys, columns, source: { startRow, endRow, startCol, endCol }, direction: "down"|"right", count };
+  // valueOf(key, column) da el valor de una celda origen.
+  const fillCells = (spec, valueOf) => {
+    const { rowKeys, columns, source: s, direction, count } = spec;
+    const cells = [];
+    let outside = 0;
+    const nRows = s.endRow - s.startRow + 1;
+    const nCols = s.endCol - s.startCol + 1;
+    for (let j = 0; j < count; j++) {
+      if (direction === "down") {
+        const key = rowKeys[s.endRow + 1 + j];
+        if (key === undefined) { outside++; continue; }
+        const from = rowKeys[s.startRow + (j % nRows)];
+        for (let c = s.startCol; c <= s.endCol; c++) cells.push({ key, column: columns[c], raw: String(valueOf(from, columns[c]) ?? "") });
+      } else {
+        const column = columns[s.endCol + 1 + j];
+        if (column === undefined) { outside++; continue; }
+        const fromCol = columns[s.startCol + (j % nCols)];
+        for (let r = s.startRow; r <= s.endRow; r++) cells.push({ key: rowKeys[r], column, raw: String(valueOf(rowKeys[r], fromCol) ?? "") });
+      }
+    }
+    return { cells, outside };
+  };
+
+  // Borrar un rango = escribir vacío en cada celda, por la puerta (lo bloqueado y el código se rechazan allí).
+  const clearCells = (r) => {
+    const cells = [];
+    for (let i = r.startRow; i <= r.endRow; i++) for (let c = r.startCol; c <= r.endCol; c++) cells.push({ key: r.rowKeys[i], column: r.columns[c], raw: "" });
+    return { cells, outside: 0 };
+  };
+
+  // Celdas crudas → cambios para la puerta, resolviendo los valores de catálogo en tres niveles. Nada se calla:
+  //  notes.normalized (nivel 1 con cambio), notes.proposals (nivel 2, una por valor distinto), notes.unknown (nivel 3).
+  // decisions: { proposals: { [id]: boolean (por defecto true) }, unknown: { [id]: { mode: "omit"|"map"|"create", target } } }.
+  // Nunca crea: `creates` lista lo que el humano ELIGIÓ crear (el llamador lo crea con createZone/createStatus).
+  const resolveBatch = (cells, catalogs, decisions) => {
+    const dec = decisions || {};
+    const changes = [];
+    const skipped = [];
+    const creates = [];
+    const groups = { normalized: new Map(), proposals: new Map(), unknown: new Map() };
+    const bump = (kind, id, make) => {
+      const g = groups[kind].get(id) || make();
+      g.count = (g.count || 0) + 1;
+      groups[kind].set(id, g);
+      return g;
+    };
+    const omit = (c, reason) => skipped.push({ key: c.key, field: c.column, reason });
+    for (const c of cells) {
+      const cat = CATALOG_OF[c.column];
+      if (!cat || isEmpty(c.raw) || !canEdit(c.column)) { changes.push({ key: c.key, field: c.column, value: c.raw }); continue; }
+      const list = (catalogs || {})[cat] || [];
+      const id = c.column + "|" + fold(c.raw);
+      const r = resolveCatalog3(list, c.raw);
+      if (r.level === 0) { omit(c, r.error); continue; }
+      if (r.level === 1) {
+        if (r.changed) bump("normalized", id, () => ({ id, column: c.column, raw: String(c.raw).trim(), to: r.entry.name || r.entry.id }));
+        changes.push({ key: c.key, field: c.column, value: r.entry.id });
+        continue;
+      }
+      if (r.level === 2) {
+        bump("proposals", id, () => ({ id, column: c.column, raw: String(c.raw).trim(), entry: r.entry, distance: r.distance }));
+        if ((dec.proposals || {})[id] === false) omit(c, "corrección propuesta «" + String(c.raw).trim() + "» → «" + (r.entry.name || r.entry.id) + "» sin confirmar");
+        else changes.push({ key: c.key, field: c.column, value: r.entry.id });
+        continue;
+      }
+      const g = bump("unknown", id, () => ({ id, column: c.column, raw: String(c.raw).trim(), canCreate: Boolean(CREATABLE[c.column]) }));
+      const d = (dec.unknown || {})[id] || { mode: "omit" };
+      const target = d.mode === "map" ? list.find((e) => e.id === d.target) : null;
+      if (d.mode === "create" && g.canCreate) {
+        if (!creates.some((x) => x.id === id)) creates.push({ id, column: c.column, name: String(c.raw).trim() });
+        changes.push({ key: c.key, field: c.column, value: String(c.raw).trim() });
+      } else if (target) {
+        changes.push({ key: c.key, field: c.column, value: target.id });
+      } else {
+        omit(c, "«" + String(c.raw).trim() + "» no existe en el catálogo (no se creó ni se asignó a otro valor)");
+      }
+    }
+    return { changes, skipped, creates, notes: { normalized: [...groups.normalized.values()], proposals: [...groups.proposals.values()], unknown: [...groups.unknown.values()] } };
+  };
+
+  window.__C_TABLE_EDIT = { COLUMN_FIELD, CATALOG_OF, CREATABLE, EDITABLE_FIELDS, canEdit, lockReason, columnSpecs, resolveCatalog, resolveCatalog3, validateFree, parseNumberCL, parseTSV, editDistance, pasteCells, fillCells, clearCells, resolveBatch, fold, plan };
 })();

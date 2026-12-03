@@ -3874,7 +3874,8 @@
   const TV_REFRESH_MS = 250;
   // Teclas que en Tabulator abren un editor o escriben: sobre una columna sin editor, Enter
   // lanza una excepción (spike R24), así que la vista las intercepta antes de que lleguen, salvo
-  // dentro de un editor abierto (se abre con doble clic).
+  // dentro de un editor abierto (se abre con doble clic). Supr/Retroceso borran el rango (R26 S4) y Ctrl+V
+  // pega, pero sólo por la puerta de escritura (applyTableEdits), nunca por los métodos de Tabulator.
   const TV_BLOCKED_KEYS = new Set(["Enter", "F2", "Delete", "Backspace"]);
 
   function tvBuildRows() {
@@ -4042,7 +4043,7 @@
     const head = el("div", "tv-head", null, panel);
     el("span", "tv-title", "Vista tabla", head);
     const count = el("span", "tv-count", "", head);
-    el("span", "tv-hint", "Doble clic edita las celdas sin candado · arrastrá para elegir un rango · Ctrl+C lo copia para Excel · Ctrl+Z deshace · Esc cierra", head);
+    el("span", "tv-hint", "Doble clic edita las celdas sin candado · arrastrá para elegir un rango · Ctrl+C copia · Ctrl+V pega con vista previa · Supr borra · el cuadro de la esquina del rango rellena · Ctrl+Z deshace · Esc cierra", head);
     const bClose = el("button", "icon-btn tv-close", "", head);
     setBtn(bClose, "x", "", 14);
     bClose.title = "Cerrar la vista tabla (Esc)";
@@ -4058,11 +4059,18 @@
     body.appendChild(holder);
     panel.addEventListener("keydown", (ev) => {
       if (ev.target && /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return; // escribiendo en un editor
-      const blockedCombo = (ev.ctrlKey || ev.metaKey) && ["v", "x"].includes(ev.key.toLowerCase());
+      const blockedCombo = (ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "x";
       if (TV_BLOCKED_KEYS.has(ev.key) || blockedCombo) {
         ev.stopPropagation();
         ev.preventDefault();
+        if (ev.key === "Delete" || ev.key === "Backspace") tvClearRange();
       }
+    }, true);
+    panel.addEventListener("paste", (ev) => {
+      if (ev.target && /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return; // pegando dentro de un editor
+      ev.preventDefault();
+      ev.stopPropagation();
+      tvPaste(ev.clipboardData ? ev.clipboardData.getData("text/plain") : "");
     }, true);
     bClose.onclick = () => closeTableView();
 
@@ -4101,6 +4109,7 @@
     tv.built = true;
     tv.table.on("rowClick", (ev, row) => tvRowClick(row.getData(), ev));
     tv.table.on("cellEdited", (cell) => tvCellEdited(cell));
+    tvInitFillHandle(tv, body);
     tvSyncFocus();
     refreshTableView();
     setTableViewButton(true);
@@ -4142,7 +4151,7 @@
   };
   const TE_HISTORY_FIELDS = { bloqueId: ["bloqueId", "bloques"] };
 
-  function tableEditDeps() {
+  function tableEditDeps(catalogsOverride) {
     let pointsCache = null;
     const featOf = (key) => {
       const m = /^p(\d+)$/.exec(String(key));
@@ -4156,7 +4165,7 @@
         const tipo = f.get("tipo") || "PUNTO";
         return { idx: Number(String(key).slice(1)), kind: tipo === "APERTURA" ? "apertura" : "punto", tipo, rolPT: String(f.get("rolPT") || "") };
       },
-      catalogs: tvCatalogs,
+      catalogs: catalogsOverride ? () => catalogsOverride : tvCatalogs,
       normalizeCode: (raw) => buildCandidateSearchQueries(raw)[0] || "",
       points: () => pointsCache || (pointsCache = state.points.map((f, i) => ({ id: TV.pointKey(i), code: getPointCode(f), tipo: f.get("tipo") || "PUNTO" }))),
       describe: (key) => {
@@ -4170,13 +4179,15 @@
     };
   }
 
-  function applyTableEdits(changes) {
-    const deps = tableEditDeps();
+  // opts.dryRun: sólo decide (vista previa de pegar/rellenar/borrar): no escribe, no deja deshacer ni historial.
+  // opts.catalogs: catálogos simulados (entradas que el humano eligió crear y aún no existen).
+  function applyTableEdits(changes, opts = {}) {
+    const deps = tableEditDeps(opts.catalogs);
     const { accepted, skipped } = TE.plan(changes, deps);
-    if (!accepted.length) return { applied: [], skipped };
+    const applied = accepted.map((a) => ({ key: a.key, field: a.column, before: deps.currentValue(a.key, a.field), after: a.value }));
+    if (opts.dryRun || !accepted.length) return { applied: opts.dryRun ? applied : [], skipped };
     const feats = [...new Set(accepted.map((a) => state.points[a.idx]))];
     const fields = [...new Set(accepted.flatMap((a) => TE_HISTORY_FIELDS[a.field] || [a.field]))];
-    const applied = accepted.map((a) => ({ key: a.key, field: a.column, before: deps.currentValue(a.key, a.field), after: a.value }));
     pushUndoSnapshot(accepted.length === 1 ? "Edición en la tabla" : `Edición en la tabla (${accepted.length} celdas)`);
     const hist = beginHistory(feats, fields);
     for (const a of accepted) TE_WRITERS[a.field](state.points[a.idx], a.value);
@@ -4201,6 +4212,224 @@
     cell.restoreOldValue();
     const why = res.skipped[0] ? res.skipped[0].reason : "";
     if (why && why !== "sin cambio") showToast(`No se aplicó el cambio: ${why}`, true);
+  }
+
+  // ----- R26 S4 · pegar, rellenar y borrar: todo por la puerta (vista previa = applyTableEdits en dryRun) -----
+  // La selección actual en el orden de la VISTA (orden de columna y filtro ya aplicados): se pega por identidad de fila.
+  function tvSelection() {
+    const tv = tableView;
+    if (!tv || !tv.built) return null;
+    const ranges = tv.table.getRanges();
+    if (!ranges.length) return null;
+    const range = ranges[ranges.length - 1];
+    const rowComps = tv.table.getRows("active");
+    const rowKeys = rowComps.map((r) => r.getData().key);
+    const rowAt = new Map(rowKeys.map((k, i) => [k, i]));
+    const columns = tv.table.getColumns().map((c) => c.getField()).filter(Boolean);
+    const colAt = new Map(columns.map((c, i) => [c, i]));
+    const rs = range.getRows().map((r) => rowAt.get(r.getData().key)).filter((i) => i !== undefined);
+    const cs = range.getColumns().map((c) => colAt.get(c.getField())).filter((i) => i !== undefined);
+    if (!rs.length || !cs.length) return null;
+    const lo = (list) => list.reduce((a, b) => Math.min(a, b), Infinity);
+    const hi = (list) => list.reduce((a, b) => Math.max(a, b), -1);
+    return { rowKeys, rowComps, columns, startRow: lo(rs), endRow: hi(rs), startCol: lo(cs), endCol: hi(cs) };
+  }
+
+  function tvPaste(text) {
+    const matrix = TE.parseTSV(text);
+    if (!matrix.length) { showToast("El portapapeles no tiene texto para pegar.", true); return; }
+    const sel = tvSelection();
+    if (!sel) { showToast("Elegí primero una celda o un rango donde pegar.", true); return; }
+    const { cells, outside } = TE.pasteCells(matrix, {
+      rowKeys: sel.rowKeys, columns: sel.columns, startRow: sel.startRow, startCol: sel.startCol,
+      rangeRows: sel.endRow - sel.startRow + 1, rangeCols: sel.endCol - sel.startCol + 1
+    });
+    tvRunEdit(cells, { title: "Pegar en la tabla", alwaysPreview: true, outside });
+  }
+
+  function tvClearRange() {
+    const sel = tvSelection();
+    if (!sel) return;
+    tvRunEdit(TE.clearCells(sel).cells, { title: "Borrar el rango" });
+  }
+
+  // Valor de una celda origen del relleno: la zona se copia por id; el resto, tal como la vista lo muestra.
+  function tvFillValue(key, column) {
+    const row = tableView && tableView.table.getRow(key);
+    const d = row ? row.getData() : null;
+    if (!d) return "";
+    return column === "zona" ? ((d.zonas[0] || {}).id || "") : d[column];
+  }
+
+  // Relleno hacia abajo o a la derecha del rango actual hasta la celda soltada ({ row, col } en índices de la vista).
+  function tvFillRange(sel, target) {
+    const rowOver = target.row - sel.endRow;
+    const colOver = target.col - sel.endCol;
+    if (target.row < 0 || target.col < 0 || (rowOver <= 0 && colOver <= 0)) return;
+    const down = rowOver >= colOver;
+    const { cells, outside } = TE.fillCells({
+      rowKeys: sel.rowKeys, columns: sel.columns,
+      source: { startRow: sel.startRow, endRow: sel.endRow, startCol: sel.startCol, endCol: sel.endCol },
+      direction: down ? "down" : "right", count: down ? rowOver : colOver
+    }, tvFillValue);
+    tvRunEdit(cells, { title: "Rellenar el rango", outside });
+  }
+
+  // Catálogos con las entradas que el humano eligió crear, como entradas virtuales: la simulación las acepta sin crear nada.
+  function tvVirtualCatalogs(creates) {
+    const cat = tvCatalogs();
+    creates.forEach((c, i) => (c.column === "zona" ? cat.zones : cat.statuses).push({ id: "__nuevo_" + i, name: c.name }));
+    return cat;
+  }
+
+  // Paso común: celdas crudas → resolver catálogo → simular por la puerta → (vista previa) → aplicar por la puerta.
+  // La vista previa es obligatoria al pegar; al rellenar y borrar sólo si algo se omite o hay propuestas de catálogo.
+  function tvRunEdit(cells, o) {
+    if (!tableView || !cells.length) return;
+    const decisions = { proposals: {}, unknown: {} };
+    const evaluate = () => {
+      const batch = TE.resolveBatch(cells, tvCatalogs(), decisions);
+      const sim = applyTableEdits(batch.changes, { dryRun: true, catalogs: tvVirtualCatalogs(batch.creates) });
+      const skipped = [...batch.skipped, ...sim.skipped];
+      return { batch, sim, notes: batch.notes, shown: skipped.filter((x) => x.reason !== "sin cambio"), unchanged: skipped.length - skipped.filter((x) => x.reason !== "sin cambio").length };
+    };
+    const commit = (st) => {
+      // Crear es permanente: sólo lo que el humano eligió en la vista previa, con las funciones dueñas de siempre.
+      for (const c of st.batch.creates) { if (c.column === "zona") createZone(c.name); else createStatus(c.name); }
+      const batch = st.batch.creates.length ? TE.resolveBatch(cells, tvCatalogs(), decisions) : st.batch;
+      const res = applyTableEdits(batch.changes);
+      if (tableView) { tableView.signature = null; refreshTableView(); }
+      showToast(`Se aplicaron ${res.applied.length}, se omitieron ${batch.skipped.length + res.skipped.length + (o.outside || 0)}. Ctrl+Z lo deshace en un solo paso.`);
+    };
+    const first = evaluate();
+    const hasNotes = first.notes.normalized.length + first.notes.proposals.length + first.notes.unknown.length > 0;
+    if (!o.alwaysPreview && !hasNotes && !first.shown.length && !o.outside) {
+      if (first.sim.applied.length) commit(first);
+      return;
+    }
+    if (!o.alwaysPreview && !hasNotes && !first.sim.applied.length) {
+      showToast("No se aplicó nada: " + ((first.shown[0] || {}).reason || "sin cambios"), true);
+      return;
+    }
+    tvEditPreview(o, decisions, evaluate, commit);
+  }
+
+  // Ventana de vista previa (el patrón de modal de la app): «Se aplican N, se omiten M», lo omitido con su motivo, y por cada
+  // valor de catálogo dudoso lo que hay que decidir. Nada se escribe hasta Aplicar; Cancelar (o Esc) deja todo igual.
+  function tvEditPreview(o, decisions, evaluate, commit) {
+    modalBackdrop.replaceChildren();
+    modalBackdrop.classList.remove("hidden");
+    const card = el("div", "modal-card", null, modalBackdrop);
+    card.style.width = "min(760px, 94vw)";
+    const head = el("div", "modal-head", null, card);
+    el("h2", "", o.title, head);
+    const body = el("div", "modal-body", null, card);
+    const foot = el("div", "", null, card);
+    foot.style.cssText = "display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;border-top:1px solid var(--border);";
+    const bCancel = el("button", "btn-outline", "Cancelar", foot);
+    const bApply = el("button", "btn-primary", "Aplicar", foot);
+    bCancel.onclick = closeModal;
+    const describe = tableEditDeps().describe;
+    let st = null;
+    const render = () => {
+      st = evaluate();
+      const omitted = st.shown.length + st.unchanged + (o.outside || 0);
+      body.replaceChildren();
+      const sum = el("div", "", `Se aplican ${st.sim.applied.length}, se omiten ${omitted}`, body);
+      sum.style.cssText = "font-weight:700;font-size:14px;";
+      sum.className = "tv-preview-summary";
+      bApply.disabled = st.sim.applied.length === 0;
+      for (const n of st.notes.normalized) el("div", "", `Se normaliza «${n.raw}» → «${n.to}» (${n.count} celda(s)).`, body).style.fontSize = "12px";
+      for (const p of st.notes.proposals) {
+        const row = el("label", "tv-preview-proposal", null, body);
+        row.style.cssText = "display:flex;gap:8px;align-items:center;font-size:12px;";
+        const cb = el("input", "", null, row);
+        cb.type = "checkbox";
+        cb.checked = decisions.proposals[p.id] !== false;
+        cb.onchange = () => { decisions.proposals[p.id] = cb.checked; render(); };
+        el("span", "", `¿Corregir «${p.raw}» → «${p.entry.name || p.entry.id}»? (${p.count} celda(s), parece un error de ortografía)`, row);
+      }
+      for (const u of st.notes.unknown) {
+        const row = el("div", "tv-preview-unknown", null, body);
+        row.style.cssText = "display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;";
+        el("span", "", `«${u.raw}» no existe en ${u.column === "zona" ? "las zonas" : u.column === "sup" ? "los supervisores" : "los estados"} (${u.count} celda(s)):`, row);
+        const sel = el("select", "", null, row);
+        const cur = decisions.unknown[u.id] || { mode: "omit" };
+        const add = (value, label) => { const opt = el("option", "", label, sel); opt.value = value; opt.selected = value === (cur.mode === "map" ? "map:" + cur.target : cur.mode); };
+        add("omit", "Omitir esas celdas");
+        if (u.canCreate) add("create", `Crear «${u.raw}» (permanente)`);
+        const list = tvCatalogs()[TE.CATALOG_OF[u.column]] || [];
+        for (const e of list) add("map:" + e.id, `Usar «${e.name || e.id}»`);
+        sel.onchange = () => {
+          const v = sel.value;
+          decisions.unknown[u.id] = v.startsWith("map:") ? { mode: "map", target: v.slice(4) } : { mode: v };
+          render();
+        };
+      }
+      if (omitted) {
+        el("div", "pop-title", "Se omiten", body);
+        const list = el("div", "tv-preview-skipped", null, body);
+        list.style.cssText = "font-size:12px;max-height:220px;overflow:auto;border:1px solid var(--border);border-radius:8px;padding:6px 8px;";
+        for (const x of st.shown.slice(0, 80)) el("div", "", `${describe(x.key)} · ${x.field}: ${x.reason}`, list);
+        if (st.shown.length > 80) el("div", "", `…y ${st.shown.length - 80} más`, list);
+        if (o.outside) el("div", "", `${o.outside} celda(s) caen fuera de la tabla: no se crean puntos.`, list);
+        if (st.unchanged) el("div", "", `${st.unchanged} celda(s) ya tenían ese valor.`, list);
+      }
+    };
+    bApply.onclick = () => { closeModal(); commit(st); };
+    render();
+  }
+
+  // Control de relleno propio (el de Tabulator escribe por su cuenta y está apagado): un cuadro en la esquina inferior derecha
+  // del rango; al soltarlo sobre otra celda se rellena hacia abajo o a la derecha, por la puerta.
+  function tvInitFillHandle(tv, body) {
+    const handle = el("div", "tv-fill", null, body);
+    handle.title = "Arrastrá hacia abajo o a la derecha para rellenar con el contenido del rango";
+    handle.style.cssText = "position:absolute;display:none;width:9px;height:9px;background:#1D4ED8;border:1px solid #fff;cursor:crosshair;z-index:5;";
+    let pending = false;
+    const place = () => {
+      pending = false;
+      if (tableView !== tv) return;
+      const sel = tvSelection();
+      let visible = false;
+      if (sel) {
+        const rowEl = sel.rowComps[sel.endRow].getElement();
+        const cellEl = rowEl && rowEl.isConnected ? rowEl.querySelector('[tabulator-field="' + sel.columns[sel.endCol] + '"]') : null;
+        const header = body.querySelector(".tabulator-header");
+        if (cellEl) {
+          const b = cellEl.getBoundingClientRect();
+          const h = body.getBoundingClientRect();
+          const top0 = header ? header.getBoundingClientRect().bottom : h.top;
+          if (b.bottom <= h.bottom + 1 && b.bottom >= top0 && b.right <= h.right + 1 && b.right >= h.left) {
+            handle.style.left = Math.round(b.right - h.left - 6) + "px";
+            handle.style.top = Math.round(b.bottom - h.top - 6) + "px";
+            visible = true;
+          }
+        }
+      }
+      handle.style.display = visible ? "block" : "none";
+    };
+    const schedule = () => { if (!pending) { pending = true; w.requestAnimationFrame(place); } };
+    for (const name of ["rangeAdded", "rangeChanged", "rangeRemoved"]) tv.table.on(name, schedule);
+    body.addEventListener("scroll", schedule, true);
+    // Eventos de puntero: preventDefault en pointerdown suprime el mousedown de compatibilidad, así que Tabulator no ve el
+    // arrastre y su selección de rango no se estira por debajo; el fin del arrastre se escucha en el documento.
+    handle.addEventListener("pointerdown", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const root = handle.getRootNode();
+      const owner = handle.ownerDocument;
+      const done = (up) => {
+        owner.removeEventListener("pointerup", done, true);
+        const hit = root.elementFromPoint(up.clientX, up.clientY);
+        const cellEl = hit && hit.closest ? hit.closest(".tabulator-cell") : null;
+        const sel = cellEl ? tvSelection() : null;
+        if (!sel) return;
+        const rowEl = cellEl.closest(".tabulator-row");
+        tvFillRange(sel, { row: sel.rowComps.findIndex((r) => r.getElement() === rowEl), col: sel.columns.indexOf(cellEl.getAttribute("tabulator-field")) });
+      };
+      owner.addEventListener("pointerup", done, true);
+    });
   }
   // ===== R26 puerta de escritura: fin =====
 

@@ -193,6 +193,8 @@ try {
 
   // ---------------------------------------------------------------- B. sin editor abierto (R26: el editor se abre sólo con doble clic, ver ui-table-edit-check): clic, Enter, F2, Delete, pegado
   const snap = () => ev(`${PRE} return vrows().map((r) => [...r.querySelectorAll('.tabulator-cell')].map((c) => c.textContent).join('|'));`);
+  // R26 S4: Ctrl+V ya no está bloqueado, abre la vista previa (nada se escribe hasta Aplicar); acá se cancela. La edición real la mide ui-table-paste-check.
+  const cancelPreview = () => ev(`${PRE} const b = [...sh.querySelectorAll('.modal-card button')].find((x) => /^Cancelar$/.test(x.textContent.trim())); if (b) b.click(); await wait(300); return Boolean(b);`);
   const before = await snap();
   const cell = await cellAt(1, 'codigo');
   await click(cell, 1);
@@ -200,10 +202,11 @@ try {
   step('un clic sobre una celda: no abre ningún editor (el editor es del doble clic)', editing.editing === 0 && editing.inputs === 0, JSON.stringify(editing));
   for (const k of ['Enter', 'F2', 'Delete', 'Backspace']) await key(k);
   await key('v', CTRL, ['paste']);
+  await cancelPreview();
   await key('x', CTRL, ['cut']);
   const after = await snap();
   const editing2 = await ev(`${PRE} return { editing: sh.querySelectorAll('.tabulator-editing').length, inputs: sh.querySelectorAll('.tv-panel input, .tv-panel textarea, .tv-panel select').length };`);
-  step('Enter, F2, Supr, Retroceso, Ctrl+V y Ctrl+X reales con la celda sólo seleccionada: sin editor, sin cambios en las celdas', editing2.editing === 0 && editing2.inputs === 0 && JSON.stringify(before) === JSON.stringify(after), JSON.stringify(editing2));
+  step('Enter, F2, Supr, Retroceso, Ctrl+V (sólo vista previa, se cancela) y Ctrl+X reales con la celda sólo seleccionada: sin editor, sin cambios en las celdas', editing2.editing === 0 && editing2.inputs === 0 && JSON.stringify(before) === JSON.stringify(after), JSON.stringify(editing2));
   step('esas teclas no lanzaron excepciones en la página', pageErrors.length === errsBefore, JSON.stringify(pageErrors.slice(errsBefore)));
 
   // ---------------------------------------------------------------- C. clic de fila = el del cajón (selección suave)
@@ -304,8 +307,9 @@ try {
   const afterCopy = await snap();
   await key('Delete');
   await key('v', CTRL, ['paste']);
+  await cancelPreview();
   const afterRO = await snap();
-  step('con un rango seleccionado, Supr y Ctrl+V no modifican nada', JSON.stringify(afterCopy) === JSON.stringify(afterRO), 'sin cambios');
+  step('con un rango seleccionado, Supr y Ctrl+V (cancelado en la vista previa) no modifican nada', JSON.stringify(afterCopy) === JSON.stringify(afterRO), 'sin cambios');
 
   // Captura con 2003 filas.
   try {
