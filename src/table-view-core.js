@@ -1,7 +1,7 @@
 (() => {
   "use strict";
 
-  // R24 — Núcleo puro de la «Vista tabla» (Tabulator, sólo lectura). Sin DOM ni Tabulator:
+  // R24 — Núcleo puro de la «Vista tabla» (Tabulator; editable sólo a través de la puerta de table-edit-core). Sin DOM ni Tabulator:
   // convierte lo que ya decide la app en filas y definiciones de columna. Expone
   // window.__C_TABLE_VIEW; app.js monta la biblioteca y pinta las celdas.
   //
@@ -23,8 +23,7 @@
     coci: "alphanum"
   };
 
-  // La casilla del cajón no existe en la vista: la selección con casillas es del cajón y
-  // la vista no escribe nada (R24·S3).
+  // La casilla del cajón no existe en la vista: la selección con casillas es del cajón.
   const VIEW_EXCLUDED = new Set(["check"]);
 
   // Una fila se identifica por su posición en state.points (los equipos de apertura
@@ -35,7 +34,10 @@
 
   // `columns` es la lista que la app ya ordenó y filtró (columnas ocultas, supervisor
   // múltiple). `cellFormatters` es un mapa id -> formateador de celda que pone la app.
-  const buildColumns = (columns, cellFormatters = {}) =>
+  // `editSpecs` (opcional, de table-edit-core.columnSpecs): { id: {editable, editor, editorParams} | {locked, reason} }.
+  // Sin él ninguna columna declara editor. Una columna bloqueada lleva candado (clase tv-locked) y su motivo
+  // como tooltip de encabezado y de celda.
+  const buildColumns = (columns, cellFormatters = {}, editSpecs = null) =>
     (columns || [])
       .filter((c) => c && !VIEW_EXCLUDED.has(c.id))
       .map((c) => {
@@ -52,6 +54,23 @@
         if (Number.isFinite(w) && w > 0) def.width = w;
         else def.minWidth = 140; // la columna elástica (Código) conserva su piso
         if (cellFormatters[c.id]) def.formatter = cellFormatters[c.id];
+        const spec = editSpecs && editSpecs[c.id];
+        if (spec && spec.editable) {
+          def.editor = spec.editor;
+          if (spec.editorParams) def.editorParams = spec.editorParams;
+          def.editable = (cell) => cell.getData().kind !== "red";
+        } else if (spec && spec.locked) {
+          def.cssClass = "tv-locked";
+          def.headerTooltip = spec.reason;
+          // Tabulator sólo pone el title del encabezado al pasar el mouse: se lo deja puesto, con el mismo texto del título.
+          def.titleFormatter = (col) => { const t = col.getElement().ownerDocument.createElement("span"); t.textContent = c.label; t.title = spec.reason; return t; };
+          const base = def.formatter;
+          def.formatter = (cell, params, onRendered) => {
+            const out = base ? base(cell, params, onRendered) : (() => { const t = cell.getElement().ownerDocument.createElement("span"); t.textContent = String(cell.getValue() ?? ""); return t; })();
+            cell.getElement().setAttribute("title", spec.reason);
+            return out;
+          };
+        }
         return def;
       });
 

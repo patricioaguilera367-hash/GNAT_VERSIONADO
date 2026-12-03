@@ -1351,10 +1351,10 @@
 
   const btnToggleDrawer = el("button", "active-pill", "", topRight);
   setBtn(btnToggleDrawer, "table", "Tabla", 14);
-  // R24: vista grande de sólo lectura sobre los mismos datos; el atajo es V.
+  // R24/R26: vista grande sobre los mismos datos (se edita sólo por applyTableEdits); el atajo es V.
   const btnTableView = el("button", "btn-outline", "", topRight);
   setBtn(btnTableView, "maximize", "Vista tabla", 14);
-  btnTableView.title = "Vista tabla (V): los puntos del proyecto en una grilla grande, solo lectura";
+  btnTableView.title = "Vista tabla (V): los puntos del proyecto en una grilla grande, editable (celdas sin candado)";
   btnTableView.setAttribute("aria-pressed", "false");
   const btnCollapse = el("button", "btn-outline icon-btn", "", topRight);
   setBtn(btnCollapse, "minus", "", 14);
@@ -3863,16 +3863,18 @@
   }
 
   // ===== R24 vista-tabla: inicio =====
-  // R24 — «Vista tabla»: una vista grande, de SÓLO LECTURA (R22: esta fase no escribe), con
+  // R24 — «Vista tabla»: una vista grande, editable sólo por la puerta de escritura applyTableEdits (R26), con
   // Tabulator montado dentro del Shadow DOM de la app. Las filas salen de la misma fuente que el
   // cajón (getFilteredPoints + getVisibleNetworkPoles, en el mismo orden: sortPoints) y los
   // valores/colores de las funciones dueñas de table-core (columnValues, getPointColor): acá no
   // se recalcula ninguna regla. El clic de fila es el del cajón (onPointRowClick). Los filtros y
   // la búsqueda son los de la app: Tabulator no filtra.
   const TV = window.__C_TABLE_VIEW;
+  const TE = window.__C_TABLE_EDIT;
   const TV_REFRESH_MS = 250;
   // Teclas que en Tabulator abren un editor o escriben: sobre una columna sin editor, Enter
-  // lanza una excepción (spike R24), así que la vista las intercepta antes de que lleguen.
+  // lanza una excepción (spike R24), así que la vista las intercepta antes de que lleguen, salvo
+  // dentro de un editor abierto (se abre con doble clic).
   const TV_BLOCKED_KEYS = new Set(["Enter", "F2", "Delete", "Backspace"]);
 
   function tvBuildRows() {
@@ -3960,6 +3962,13 @@
     mark(key, true);
   }
 
+  const tvCatalogs = () => ({
+    zones: [...state.zones].map(([id, z]) => ({ id, name: z.name })),
+    supervisors: [...state.supervisors].map(([id, sp]) => ({ id, name: sp.name, initials: sp.initials })),
+    statuses: [...state.statuses].map(([id, st]) => ({ id, name: st.name }))
+  });
+  const tvColumns = () => TV.buildColumns(visibleTableColumns(), tvFormatters, TE.columnSpecs(visibleTableColumns().map((c) => c.id), tvCatalogs));
+
   function tvColumnsKey() {
     return visibleTableColumns().map((c) => c.id).join(",");
   }
@@ -3972,7 +3981,7 @@
     const colsKey = tvColumnsKey();
     if (colsKey !== tv.colsKey) {
       tv.colsKey = colsKey;
-      tv.table.setColumns(TV.buildColumns(visibleTableColumns(), tvFormatters));
+      tv.table.setColumns(tvColumns());
     }
     if (sig !== tv.signature) {
       tv.signature = sig;
@@ -4033,7 +4042,7 @@
     const head = el("div", "tv-head", null, panel);
     el("span", "tv-title", "Vista tabla", head);
     const count = el("span", "tv-count", "", head);
-    el("span", "tv-hint", "Solo lectura · arrastrá para elegir un rango · Ctrl+C lo copia para Excel · Esc cierra", head);
+    el("span", "tv-hint", "Doble clic edita las celdas sin candado · arrastrá para elegir un rango · Ctrl+C lo copia para Excel · Ctrl+Z deshace · Esc cierra", head);
     const bClose = el("button", "icon-btn tv-close", "", head);
     setBtn(bClose, "x", "", 14);
     bClose.title = "Cerrar la vista tabla (Esc)";
@@ -4048,6 +4057,7 @@
     holder.className = "tv-holder";
     body.appendChild(holder);
     panel.addEventListener("keydown", (ev) => {
+      if (ev.target && /^(INPUT|SELECT|TEXTAREA)$/.test(ev.target.tagName)) return; // escribiendo en un editor
       const blockedCombo = (ev.ctrlKey || ev.metaKey) && ["v", "x"].includes(ev.key.toLowerCase());
       if (TV_BLOCKED_KEYS.has(ev.key) || blockedCombo) {
         ev.stopPropagation();
@@ -4063,7 +4073,8 @@
     tv.table = new window.Tabulator(holder, {
       data: rows,
       index: "key",
-      columns: TV.buildColumns(visibleTableColumns(), tvFormatters),
+      columns: tvColumns(),
+      editTriggerEvent: "dblclick",
       height: "100%",
       layout: "fitColumns",
       placeholder: "Sin filas con los filtros actuales",
@@ -4089,6 +4100,7 @@
     // no se emite en esta versión de Tabulator, y dejaría built en falso para siempre.
     tv.built = true;
     tv.table.on("rowClick", (ev, row) => tvRowClick(row.getData(), ev));
+    tv.table.on("cellEdited", (cell) => tvCellEdited(cell));
     tvSyncFocus();
     refreshTableView();
     setTableViewButton(true);
@@ -4114,25 +4126,114 @@
   btnTableView.onclick = toggleTableView;
   // ===== R24 vista-tabla: fin =====
 
+  // ===== R26 puerta de escritura: inicio =====
+  // R26·S1-S3 — applyTableEdits es la ÚNICA puerta por la que la Vista tabla escribe datos. Qué se acepta lo
+  // decide table-edit-core (política de campos, validación, catálogo, unicidad del código entre postes); acá
+  // sólo se aplica con los escritores dueños (writeZone, writeSupervisor, writeStatus), con
+  // UN paso de deshacer y UN lote de historial por llamada. Devuelve { applied, skipped: [{key, field, reason}] }.
+  const TE_WRITERS = {
+    numero: (f, v) => f.set("numero", v),
+    codigo: (f, v) => f.set("codigo", v),
+    codigoTerreno: (f, v) => f.set("codigoTerreno", v),
+    colorPersonalizado: (f, v) => f.set("colorPersonalizado", v),
+    bloqueId: (f, v) => writeZone(f, v, false),
+    supervisorId: writeSupervisor,
+    estadoEjec: writeStatus
+  };
+  const TE_HISTORY_FIELDS = { bloqueId: ["bloqueId", "bloques"] };
+
+  function tableEditDeps() {
+    let pointsCache = null;
+    const featOf = (key) => {
+      const m = /^p(\d+)$/.exec(String(key));
+      return m ? state.points[Number(m[1])] || null : null;
+    };
+    return {
+      rowOf: (key) => {
+        if (String(key).startsWith("n")) return { kind: "red", idx: -1 };
+        const f = featOf(key);
+        if (!f) return null;
+        const tipo = f.get("tipo") || "PUNTO";
+        return { idx: Number(String(key).slice(1)), kind: tipo === "APERTURA" ? "apertura" : "punto", tipo, rolPT: String(f.get("rolPT") || "") };
+      },
+      catalogs: tvCatalogs,
+      normalizeCode: (raw) => buildCandidateSearchQueries(raw)[0] || "",
+      points: () => pointsCache || (pointsCache = state.points.map((f, i) => ({ id: TV.pointKey(i), code: getPointCode(f), tipo: f.get("tipo") || "PUNTO" }))),
+      describe: (key) => {
+        const f = featOf(key);
+        return f ? `«${getPointCode(f)}» (fila ${Number(String(key).slice(1)) + 1}, N° ${f.get("rolPT") || f.get("numero") || "—"})` : String(key);
+      },
+      currentValue: (key, field) => {
+        const f = featOf(key);
+        return f ? f.get(field) : "";
+      }
+    };
+  }
+
+  function applyTableEdits(changes) {
+    const deps = tableEditDeps();
+    const { accepted, skipped } = TE.plan(changes, deps);
+    if (!accepted.length) return { applied: [], skipped };
+    const feats = [...new Set(accepted.map((a) => state.points[a.idx]))];
+    const fields = [...new Set(accepted.flatMap((a) => TE_HISTORY_FIELDS[a.field] || [a.field]))];
+    const applied = accepted.map((a) => ({ key: a.key, field: a.column, before: deps.currentValue(a.key, a.field), after: a.value }));
+    pushUndoSnapshot(accepted.length === 1 ? "Edición en la tabla" : `Edición en la tabla (${accepted.length} celdas)`);
+    const hist = beginHistory(feats, fields);
+    for (const a of accepted) TE_WRITERS[a.field](state.points[a.idx], a.value);
+    hist.commit({ origin: "user", action: "Edición en la Vista tabla", batchId: HIST.batchId({ kind: "tabla" }) });
+    styleCache = new WeakMap();
+    markDirty();
+    refreshAll();
+    // Un código nuevo se vuelve a resolver contra GNAT en segundo plano (la misma cola que usa la ficha).
+    const recoded = [...new Set(accepted.filter((a) => a.field === "codigo").map((a) => state.points[a.idx]))];
+    if (recoded.length) enqueueGnatMetadataSync(recoded, true);
+    return { applied, skipped };
+  }
+
+  // Cada celda editada pasa por la puerta; si la rechaza, la celda vuelve a su valor.
+  function tvCellEdited(cell) {
+    const tv = tableView;
+    const res = applyTableEdits([{ key: cell.getData().key, field: cell.getField(), value: cell.getValue() }]);
+    if (res.applied.length) {
+      if (tv) { tv.signature = null; refreshTableView(); }
+      return;
+    }
+    cell.restoreOldValue();
+    const why = res.skipped[0] ? res.skipped[0].reason : "";
+    if (why && why !== "sin cambio") showToast(`No se aplicó el cambio: ${why}`, true);
+  }
+  // ===== R26 puerta de escritura: fin =====
+
   // =========================================================================
   // 12. ASIGNACIÓN DE ZONAS, COLORES, SUPERVISORES Y POPOVERS
   // =========================================================================
+  // Escritores dueños de cada asignación: los usan el mapa (assign…ToIndices) y la puerta de la Vista tabla
+  // (applyTableEdits); la regla de cada una vive sólo acá. (El color es un solo f.set y lo escribe cada uno.)
+  function writeZone(f, zoneId, additive) {
+    if (!zoneId) {
+      f.set("bloqueId", "");
+      f.set("bloques", []);
+      return;
+    }
+    const cur = Array.isArray(f.get("bloques")) ? f.get("bloques") : [];
+    f.set("bloqueId", zoneId);
+    f.set("bloques", additive ? [...new Set([...cur, zoneId])] : [zoneId]);
+  }
+  function writeSupervisor(f, supId) {
+    if (supId !== "default") state.multiSupervisorEnabled = true;
+    f.set("supervisorId", supId);
+  }
+  function writeStatus(f, statusId) {
+    f.set("estadoEjec", statusId);
+  }
+
   function assignZoneToIndices(indices, zoneId, additive = true) {
     if (!indices.length) return;
     pushUndoSnapshot("Cambio de zona");
     const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["bloqueId", "bloques"]);
     for (const idx of indices) {
       const f = state.points[idx];
-      if (!f) continue;
-      if (!zoneId) {
-        f.set("bloqueId", "");
-        f.set("bloques", []);
-      } else {
-        const cur = Array.isArray(f.get("bloques")) ? f.get("bloques") : [];
-        const next = additive ? [...new Set([...cur, zoneId])] : [zoneId];
-        f.set("bloqueId", zoneId);
-        f.set("bloques", next);
-      }
+      if (f) writeZone(f, zoneId, additive);
     }
     hist.commit({ origin: "user", action: "Cambio de zona" });
     styleCache = new WeakMap();
@@ -4178,11 +4279,10 @@
   }
 
   function assignSupervisorToIndices(indices, supId) {
-    if (supId !== "default") state.multiSupervisorEnabled = true;
     const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["supervisorId"]);
     for (const idx of indices) {
       const f = state.points[idx];
-      if (f) f.set("supervisorId", supId);
+      if (f) writeSupervisor(f, supId);
     }
     hist.commit({ origin: "user", action: "Cambio de supervisor" });
     styleCache = new WeakMap();
@@ -4305,7 +4405,7 @@
     const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["estadoEjec"]);
     for (const idx of indices) {
       const f = state.points[idx];
-      if (f) f.set("estadoEjec", statusId);
+      if (f) writeStatus(f, statusId);
     }
     hist.commit({ origin: "user", action: "Cambio de estado" });
     markDirty();

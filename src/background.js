@@ -48,7 +48,7 @@ chrome.action.onClicked.addListener(async (tab) => {
       await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         world: "MAIN",
-        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/field-policy-core.js", "src/reconcile-core.js", "src/history-core.js", "src/table-core.js", "src/table-view-core.js", "src/legend-core.js", "src/geo-core.js", "src/enumerate-core.js", "src/prefetch-core.js", "src/info-core.js", "src/patchnotes.js", "src/backup-core.js", "src/vendor-tabulator.js", "src/vendor-tabulator-css.js", "src/app.js"]
+        files: ["src/icons.js", "src/styles.js", "src/catalogs.js", "src/field-policy-core.js", "src/reconcile-core.js", "src/history-core.js", "src/table-core.js", "src/table-view-core.js", "src/table-edit-core.js", "src/legend-core.js", "src/geo-core.js", "src/enumerate-core.js", "src/prefetch-core.js", "src/info-core.js", "src/patchnotes.js", "src/backup-core.js", "src/vendor-tabulator.js", "src/vendor-tabulator-css.js", "src/app.js"]
       });
       return;
     }

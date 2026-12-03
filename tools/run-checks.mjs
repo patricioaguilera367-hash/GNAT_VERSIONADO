@@ -56,7 +56,8 @@ const SUITES = [
   { name: "drawer width", cmd: ["tools/harness/drawer-width-check.mjs", "."] },
   { name: "table format", cmd: ["tools/harness/table-format-check.mjs", "."] },
   { name: "legend", cmd: ["tools/harness/legend-check.mjs", "."] },
-  { name: "table view", cmd: ["tools/harness/table-view-check.mjs", "."] }
+  { name: "table view", cmd: ["tools/harness/table-view-check.mjs", "."] },
+  { name: "table edit", cmd: ["tools/harness/table-edit-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {

@@ -191,19 +191,19 @@ try {
     fs.writeFileSync(path.join(outDir, 'vista-tabla-3.png'), Buffer.from(shot.data, 'base64'));
   } catch (_) { /* la captura es ayuda de lectura, no criterio */ }
 
-  // ---------------------------------------------------------------- B. sólo lectura: doble clic, Enter, F2, Delete, pegado
+  // ---------------------------------------------------------------- B. sin editor abierto (R26: el editor se abre sólo con doble clic, ver ui-table-edit-check): clic, Enter, F2, Delete, pegado
   const snap = () => ev(`${PRE} return vrows().map((r) => [...r.querySelectorAll('.tabulator-cell')].map((c) => c.textContent).join('|'));`);
   const before = await snap();
   const cell = await cellAt(1, 'codigo');
-  await click(cell, 2);
+  await click(cell, 1);
   const editing = await ev(`${PRE} return { editing: sh.querySelectorAll('.tabulator-editing').length, inputs: sh.querySelectorAll('.tv-panel input, .tv-panel textarea, .tv-panel select').length, modalOpen: !sh.querySelector('.modal-backdrop').classList.contains('hidden') };`);
-  step('doble clic sobre una celda: no abre ningún editor', editing.editing === 0 && editing.inputs === 0, JSON.stringify(editing));
+  step('un clic sobre una celda: no abre ningún editor (el editor es del doble clic)', editing.editing === 0 && editing.inputs === 0, JSON.stringify(editing));
   for (const k of ['Enter', 'F2', 'Delete', 'Backspace']) await key(k);
   await key('v', CTRL, ['paste']);
   await key('x', CTRL, ['cut']);
   const after = await snap();
   const editing2 = await ev(`${PRE} return { editing: sh.querySelectorAll('.tabulator-editing').length, inputs: sh.querySelectorAll('.tv-panel input, .tv-panel textarea, .tv-panel select').length };`);
-  step('Enter, F2, Supr, Retroceso, Ctrl+V y Ctrl+X reales: sin editor, sin cambios en las celdas', editing2.editing === 0 && editing2.inputs === 0 && JSON.stringify(before) === JSON.stringify(after), JSON.stringify(editing2));
+  step('Enter, F2, Supr, Retroceso, Ctrl+V y Ctrl+X reales con la celda sólo seleccionada: sin editor, sin cambios en las celdas', editing2.editing === 0 && editing2.inputs === 0 && JSON.stringify(before) === JSON.stringify(after), JSON.stringify(editing2));
   step('esas teclas no lanzaron excepciones en la página', pageErrors.length === errsBefore, JSON.stringify(pageErrors.slice(errsBefore)));
 
   // ---------------------------------------------------------------- C. clic de fila = el del cajón (selección suave)

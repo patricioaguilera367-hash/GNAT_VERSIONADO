@@ -1,4 +1,4 @@
-// R24 — «Vista tabla» (Tabulator, sólo lectura): chequeo estático + vm, sin navegador.
+// R24 — «Vista tabla» (Tabulator; escritura sólo por la puerta de R26): chequeo estático + vm, sin navegador.
 //
 // Pedido del humano (R24, odd/tasks/remediacion-auditoria.md): «debes basarte en la propia app,
 // dado que hay datos que son rescatados de gnat y definimos canonicos y otros que no. lo mismo
@@ -6,7 +6,7 @@
 //
 // Qué fija: (1) la biblioteca y su licencia viven en el repo y se inyectan ANTES de app.js;
 // (2) lo nuevo no usa eval/new Function ni URLs remotas (MV3, script-src 'self'); (3) la vista
-// es de sólo lectura (R22: la fase 1 no escribe); (4) las filas salen de las MISMAS funciones
+// no escribe por su cuenta (R26: sólo por applyTableEdits, ver table-edit-check); (4) las filas salen de las MISMAS funciones
 // dueñas que el cajón y se identifican por posición, no por código; (5) el clic de fila tiene un
 // solo dueño; (6) se destruye al cerrar. El render real lo mide ui-table-check.mjs.
 //
@@ -70,7 +70,7 @@ for (const [label, text] of [["table-view-core.js", core], ["bloque R24 de app.j
   ok(!/\bimport\s*\(/.test(text), `${label}: usa import() dinámico`);
 }
 
-// --- 3. Sólo lectura (R22: esta fase no escribe) --------------------------------------------
+// --- 3. Sin escritura propia (R26: la puerta única es applyTableEdits; pegar/rellenar/borrar siguen apagados) --------------------------------------------
 ok(/new\s+(?:window\.)?Tabulator\(/.test(region), "el bloque R24 no instancia Tabulator");
 for (const [rx, why] of [
   [/\beditor\s*:/, "una columna declara editor"],
@@ -167,7 +167,9 @@ try {
     { id: "zona", label: "Zona", width: "100px", sortKey: "zona" }, { id: "dist", label: "Dist.", width: "68px", sortKey: "dist", numeric: true }];
   const cols = TV.buildColumns(TABLE_COLUMNS, { zona: () => "x" });
   ok2(J(cols.map((c) => c.field)) === '["numero","codigo","zona","dist"]', "columnas = las de la app sin la casilla y en su orden: " + J(cols.map((c) => c.field)));
-  ok2(cols.every((c) => !("editor" in c) && !("headerFilter" in c) && !("editable" in c) && !("cellEdited" in c)), "ninguna columna puede declarar editor ni filtro de encabezado");
+  ok2(cols.every((c) => !("editor" in c) && !("headerFilter" in c) && !("editable" in c) && !("cellEdited" in c)), "sin editSpecs ninguna columna declara editor ni filtro de encabezado");
+  const ed = TV.buildColumns(TABLE_COLUMNS, {}, { numero: { editable: true, editor: "input" }, dist: { locked: true, reason: "porque si" } });
+  ok2(ed[0].editor === "input" && typeof ed[0].editable === "function" && !ed[3].editor && ed[3].cssClass === "tv-locked" && ed[3].headerTooltip === "porque si" && typeof ed[3].formatter === "function", "con editSpecs: la columna editable lleva editor y la bloqueada candado + tooltip: " + J(ed.map((c) => [c.editor, c.cssClass])));
   ok2(cols[2].formatter && !cols[1].formatter, "el formateador se aplica sólo a la columna que lo pidió");
   ok2(cols[1].minWidth === 140 && cols[1].width === undefined, "la columna elástica no tiene ancho fijo y conserva su piso");
   ok2(cols[3].sorter === "number" && cols[3].hozAlign === "right", "dist ordena como número y se alinea a la derecha: " + J(cols[3]));
