@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.30",
+    "fecha": "2026-12-03",
+    "commit": "96bd33c",
+    "notas": [
+      "labelled selection bar, ordered row menu, undo toast, menu groups, accessible icon buttons (R25a)"
+    ]
+  },
+  {
     "version": "13.9.27",
     "fecha": "2026-12-03",
     "commit": "0e98264",
