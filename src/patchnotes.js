@@ -1,6 +1,20 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.17",
+    "fecha": "2026-12-03",
+    "commit": "c2be671",
+    "notas": [
+      "read-only Vista tabla on Tabulator over the same data source (R24 phase 1)",
+      "corner grip inside the table bottom-left, scrollbar starts after it; no empty strip",
+      "corner grip in its own footer strip, network poles off by default, revert row pan with the locate button or Alt+click",
+      "classic corner grip (dblclick toggles compact), soft selection vs checkboxes, no text selection, pan-if-offscreen and locate button",
+      "provenance, single reconcile rule in sync routes, gnat_history store and Info line (R22 T22d)",
+      "tag-per-version release tool, derived version index and publishing rules",
+      "pure field policy, reconciliation and history modules (R22 T22a-c)"
+    ]
+  },
+  {
     "version": "13.9.3",
     "fecha": "2026-12-03",
     "commit": "3f59cbc",
