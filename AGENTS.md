@@ -96,3 +96,13 @@ cambio deje el sistema más coherente, no sólo la tarea cumplida.
   usar, comentarios obsoletos, builds viejos) se quita o se anota; no se arrastra.
 - **Versiones viejas no se acumulan** ni en disco ni en contexto: en `build-versions/` se conservan
   la versión actual y la anterior; el resto se borra tras un build verde. No se relee lo viejo.
+
+## Versiones y publicación
+
+- **Toda versión entregada lleva su tag `vX.Y.Z`, creado antes de que el humano cargue el build.** Se
+  publica con `node tools/release.mjs X.Y.Z` (notas, chequeos con build y tag en un solo paso;
+  `--dry-run` sólo revisa). Un build sin tag no existe: no se entrega.
+- **Los diffs entre versiones son de git, no copias:** `node tools/versions.mjs` lista las versiones
+  y `node tools/versions.mjs X.Y.Z` muestra su diff contra la anterior. No se guardan diffs en archivos.
+- **No se borra ningún build de `build-versions/` que no tenga tag.** Con tag se puede reconstruir.
+- El push de la rama y de los tags lo hace el humano.

@@ -52,6 +52,8 @@ nada.
 
 ## Índice de versiones
 
+Desde la 13.9.3 el índice de versiones no se escribe a mano: `node tools/versions.mjs` lo deriva de los tags y `node tools/versions.mjs 13.9.3` muestra el diff de esa versión contra la anterior. Esta tabla es el registro histórico anterior.
+
 | Tag | Fecha | Manifest | Archivos | Nota |
 | --- | --- | --- | --- | --- |
 | `v1.5` | 2026-11-18 08:49 | 1.5 | 8 |  |
@@ -121,7 +123,6 @@ nada.
 | `v13.5.4` | 2026-11-27 08:54 | 13.5.4 | 6 |  |
 | `v13.6.0` | 2026-11-27 13:56 | 13.6.0 | 6 |  |
 | `v13.6.1` | 2026-11-27 13:58 | 13.6.1 | 6 |  |
-| `v13.9.3` | 2026-12-03 09:58 | 13.6.1 | 6 | el tag dice 13.9.3 y el manifest declara 13.6.1 |
 
 ## Anomalías del historial original
 
