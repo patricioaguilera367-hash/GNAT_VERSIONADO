@@ -1,6 +1,30 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.3",
+    "fecha": "2026-12-03",
+    "commit": "3f59cbc",
+    "notas": [
+      "a plain row click selects and centers the pole; Ctrl/Shift multi-select without moving the map",
+      "backup export read its core from the iframe window; restore the visible corner grip; add real-render drawer check",
+      "compact view is resizable and the edge grip is visible at rest",
+      "add subtle color legend for the active color mode with fold, hide and L shortcut",
+      "apply UI quality rules to table format and remove duplicated SSEE text",
+      "full-height resize edge, fixed compact width and nominal width reset",
+      "add \"no color\" action to clear custom colors",
+      "exportar y restaurar todo lo almacenado desde el panel Info",
+      "la precarga espera y reintenta ante una caida en vez de detenerse a los 10 fallos",
+      "la precarga registra todo lo que devuelve el buscador en gnat_objects",
+      "la precarga guarda los aparatos de apertura como aparatos del codigo",
+      "el mapeo completo no usa consultas de un caracter y sigue ante fallos",
+      "el mapeo de postes aprende los codigos (letras y digitos) y reporta descartes",
+      "el texto de Mapear postes no promete conexiones ni aperturas",
+      "modo Mapear toda la red, reanudable y con reintentos",
+      "ver todos los postes de red y reanudar la precarga",
+      "pantalla Info con version, almacenamiento, respaldo y notas de version"
+    ]
+  },
+  {
     "version": "13.7.2",
     "fecha": "2026-12-01",
     "commit": "d8edd28",
