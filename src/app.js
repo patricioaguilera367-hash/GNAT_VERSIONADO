@@ -3361,6 +3361,7 @@
       // barra de selección y las flechas del teclado siguen centrando.
       // Clic = reemplaza, Ctrl/Cmd = suma o resta, Shift = rango contiguo sobre lo visible.
       tr.onclick = (ev) => {
+        const plainClick = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey;
         const vis = visibleIndexSet();
         const order = [];
         state.points.forEach((f, i) => { if (vis.has(i)) order.push(i); });
@@ -3384,6 +3385,8 @@
         }
         state.focused = idx;
         refreshAll();
+        // S26: clic simple = elegir un poste y verlo; Ctrl/Shift arman una selección múltiple sin mover la vista.
+        if (plainClick) navigateTo(idx);
       };
       tr.ondblclick = (ev) => { ev.stopPropagation(); openEditPointModal(idx); };
       tr.oncontextmenu = (ev) => {

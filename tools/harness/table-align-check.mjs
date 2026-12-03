@@ -379,6 +379,11 @@ check(
   'falta la semántica de hoja de cálculo en el clic de fila'
 );
 check(
+  'S26: el clic simple selecciona Y centra el mapa; Ctrl/Shift no mueven la vista',
+  /const plainClick = !ev\.shiftKey && !ev\.ctrlKey && !ev\.metaKey;[\s\S]{0,1500}if \(plainClick\) navigateTo\(idx\)/.test(appSrc),
+  'el clic simple no centra, o Ctrl/Shift también centran'
+);
+check(
   'S24: hay ancla de rango para Shift',
   /lastTouchedIdx: -1/.test(appSrc),
   'no existe state.lastTouchedIdx'
