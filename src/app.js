@@ -75,6 +75,7 @@
   const FPOL = window.__C_FIELD_POLICY;
   const RECON = window.__C_RECONCILE;
   const HIST = window.__C_HISTORY;
+  const REVIEW = window.__C_REVIEW;
   const {
     HIGH_CONTRAST_PALETTE, DEFAULT_SUPERVISORS, LEGACY_COLOR_TO_SUP,
     PROTECTION_TYPES, EPT_TYPES, EQUIPMENT_TYPES,
@@ -431,10 +432,11 @@
   }
 
   // Procedencia (S1): quién fijó cada campo y cuándo. origin: user | gnat | import | app.
-  function markFields(f, fields, origin) {
+  // extra (R26 S6): datos que acompañan la marca, p. ej. keptGnat = el valor de GNAT que el usuario decidió no adoptar.
+  function markFields(f, fields, origin, extra) {
     const at = new Date().toISOString();
     const next = { ...(f.get("fieldMeta") || {}) };
-    for (const k of fields) next[k] = { origin, at };
+    for (const k of fields) next[k] = { origin, at, ...(extra || {}) };
     f.set("fieldMeta", next);
   }
 
@@ -450,7 +452,12 @@
       markFields(f, [field], source);
       return null;
     }
-    if (d.action === "keep-user" && fromGnat) return { field, current: f.get(field), gnat: incoming };
+    if (d.action === "keep-user" && fromGnat) {
+      // «Mantener el mío» (Por revisar): ese mismo valor de GNAT ya fue revisado y no vuelve a ser discrepancia.
+      const kept = f.get("fieldMeta")?.[field]?.keptGnat;
+      if (kept !== undefined && String(cmp(kept)).trim().toUpperCase() === String(cmp(incoming)).trim().toUpperCase()) return null;
+      return { field, current: f.get(field), gnat: incoming };
+    }
     return null;
   }
 
@@ -524,6 +531,42 @@
     }
   }
 
+  // R26 S5 — lectura del historial: un cursor sobre la llave (id = fecha ISO en dígitos + azar, o sea orden cronológico)
+  // de la más nueva a la más vieja; se detiene al juntar limit coincidencias y devuelve dónde seguir. Nunca carga el almacén entero.
+  function dbQueryHistory(filter, { limit = 200, after = null } = {}) {
+    return openDB().then((db) => new Promise((resolve, reject) => {
+      const store = db.transaction("gnat_history", "readonly").objectStore("gnat_history");
+      const entries = [];
+      let lastKey = null;
+      const req = store.openCursor(after === null ? null : w.IDBKeyRange.upperBound(after, true), "prev");
+      req.onsuccess = () => {
+        const c = req.result;
+        if (!c) return resolve({ entries, lastKey, done: true });
+        lastKey = c.primaryKey;
+        if (REVIEW.historyMatches(c.value, filter)) {
+          entries.push(c.value);
+          if (entries.length >= limit) return resolve({ entries, lastKey, done: false });
+        }
+        c.continue();
+      };
+      req.onerror = () => reject(req.error);
+    }));
+  }
+
+  // El motivo de una entrada ya escrita: único camino de modificación del almacén (la forma la da history-core.withReason).
+  function dbSetHistoryReason(id, reason) {
+    return openDB().then((db) => new Promise((resolve, reject) => {
+      const tx = db.transaction("gnat_history", "readwrite");
+      const store = tx.objectStore("gnat_history");
+      const get = store.get(id);
+      get.onsuccess = () => {
+        if (get.result) store.put(HIST.withReason(get.result, reason));
+      };
+      tx.oncomplete = resolve;
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error("transacción abortada"));
+    }));
+  }
+
   // Foto de los campos antes de la acción; commit() compara, escribe el lote, marca la procedencia de lo
   // que cambió y agrega la observación automática si cambió el código. Devuelve las entradas.
   function beginHistory(feats, fields) {
@@ -550,6 +593,10 @@
             });
             if (mine.length) markFields(f, mine.map((e) => e.field), meta.origin);
             entries.push(...mine);
+          }
+          // «Mantener el mío» no cambia ningún valor y aun así se registra: keep = [{ f, field, value }].
+          for (const k of meta.keep || []) {
+            entries.push(HIST.makeEntry({ pointId: String(k.f.get("id")), pointCode: getPointCode(k.f), field: k.field, before: k.value, after: k.value, origin: meta.origin, action: meta.action, batchId, at }));
           }
           void dbPutHistory(entries);
         } catch (err) {
@@ -1356,6 +1403,10 @@
   setBtn(btnTableView, "maximize", "Vista tabla", 14);
   btnTableView.title = "Vista tabla (V): los puntos del proyecto en una grilla grande, editable (celdas sin candado)";
   btnTableView.setAttribute("aria-pressed", "false");
+  // R26 S6: lista de discrepancias con GNAT que esperan decisión; el contador se mantiene en renderTable.
+  const btnReview = el("button", "btn-outline", "", topRight);
+  setBtn(btnReview, "alert", "Por revisar (0)", 14);
+  btnReview.title = "Por revisar: discrepancias de coordenada y de campos entre tus datos y GNAT";
   const btnCollapse = el("button", "btn-outline icon-btn", "", topRight);
   setBtn(btnCollapse, "minus", "", 14);
   btnCollapse.setAttribute("aria-label", "Minimizar panel");
@@ -3319,6 +3370,7 @@
 
   function renderTable() {
     pruneSelection();
+    updateReviewBadge();
     const visible = getFilteredPoints();
     // Mostrar notita roja compacta si hubo códigos pegados en el buscador que no existen en la tabla
     if (state.lastSearchMissing.length > 0 && state.search.trim()) {
@@ -3888,9 +3940,21 @@
       indexOf: (f) => order.get(f),
       zoneMeta: (id) => state.zones.get(id),
       supMeta: (f) => state.supervisors.get(getSupId(f)) || DEFAULT_SUPERVISORS[0],
-      statusMeta: (f) => state.statuses.get(f.get("estadoEjec") || "pendiente")
+      statusMeta: (f) => state.statuses.get(f.get("estadoEjec") || "pendiente"),
+      provenanceOf: (f) => {
+        const out = {};
+        const meta = f.get("fieldMeta") || {};
+        for (const col of tvMarkable()) {
+          const mark = REVIEW.provenanceMark(meta[TE.COLUMN_FIELD[col] || col]);
+          if (mark) out[col] = mark;
+        }
+        return out;
+      }
     });
   }
+
+  // Columnas con marca de procedencia: las que la política deja editar (las derivadas y las de GNAT de sólo lectura no la llevan).
+  const tvMarkable = () => visibleTableColumns().map((c) => c.id).filter((id) => TE.canEdit(id));
 
   // Tabulator pertenece a la ventana superior, no al iframe del mapa. Sus formatters deben
   // devolver nodos de esa misma ventana; uno del documento del iframe se monta vacío.
@@ -3968,7 +4032,7 @@
     supervisors: [...state.supervisors].map(([id, sp]) => ({ id, name: sp.name, initials: sp.initials })),
     statuses: [...state.statuses].map(([id, st]) => ({ id, name: st.name }))
   });
-  const tvColumns = () => TV.buildColumns(visibleTableColumns(), tvFormatters, TE.columnSpecs(visibleTableColumns().map((c) => c.id), tvCatalogs));
+  const tvColumns = () => TV.buildColumns(visibleTableColumns(), tvFormatters, TE.columnSpecs(visibleTableColumns().map((c) => c.id), tvCatalogs), new Set(tvMarkable()));
 
   function tvColumnsKey() {
     return visibleTableColumns().map((c) => c.id).join(",");
@@ -4043,7 +4107,11 @@
     const head = el("div", "tv-head", null, panel);
     el("span", "tv-title", "Vista tabla", head);
     const count = el("span", "tv-count", "", head);
-    el("span", "tv-hint", "Doble clic edita las celdas sin candado · arrastrá para elegir un rango · Ctrl+C copia · Ctrl+V pega con vista previa · Supr borra · el cuadro de la esquina del rango rellena · Ctrl+Z deshace · Esc cierra", head);
+    el("span", "tv-hint", "Doble clic edita las celdas sin candado · arrastrá para elegir un rango · Ctrl+C copia · Ctrl+V pega con vista previa · Supr borra · el cuadro de la esquina del rango rellena · Ctrl+Z deshace · clic derecho en una celda: su historial · Esc cierra", head);
+    const bHist = el("button", "btn-outline tv-hist", "", head);
+    setBtn(bHist, "note", "Historial", 12);
+    bHist.title = "Historial: quién cambió qué y cuándo, con filtros y motivo editable";
+    bHist.onclick = () => openHistoryPanel({});
     const bClose = el("button", "icon-btn tv-close", "", head);
     setBtn(bClose, "x", "", 14);
     bClose.title = "Cerrar la vista tabla (Esc)";
@@ -4109,6 +4177,7 @@
     tv.built = true;
     tv.table.on("rowClick", (ev, row) => tvRowClick(row.getData(), ev));
     tv.table.on("cellEdited", (cell) => tvCellEdited(cell));
+    tv.table.on("cellContext", (ev, cell) => tvCellContext(ev, cell));
     tvInitFillHandle(tv, body);
     tvSyncFocus();
     refreshTableView();
@@ -4134,6 +4203,319 @@
 
   btnTableView.onclick = toggleTableView;
   // ===== R24 vista-tabla: fin =====
+
+  // ===== R26 S5-S6 historial visible y «Por revisar»: inicio =====
+  // Las reglas viven en review-core (marca, filas, umbral, filtro) y history-core (entrada, motivo); acá sólo se lee el
+  // almacén y se aplican las acciones con los dueños de siempre (setCoordinate, markFields, beginHistory, pushUndoSnapshot).
+  const HIST_PAGE = 200;
+  const REVIEW_PAGE = 200;
+
+  // Una ventana con cambios sin guardar (p. ej. la ficha) no se reemplaza en silencio.
+  function modalBlockedByUnsaved() {
+    if (modalIsOpen() && modalHasUnsavedChanges()) {
+      showToast("Hay cambios sin guardar en la ventana abierta: guardalos o cancelá antes de abrir esta.", true);
+      return true;
+    }
+    return false;
+  }
+
+  function openModalCard(title, width) {
+    modalBackdrop.replaceChildren();
+    modalBackdrop.classList.remove("hidden");
+    const card = el("div", "modal-card", null, modalBackdrop);
+    card.__noGuard = true; // sus campos son filtros y umbrales, no datos por guardar
+    card.style.width = width;
+    const head = el("div", "modal-head", null, card);
+    el("h2", "", title, head);
+    const bClose = el("button", "btn-outline", "Cerrar", head);
+    bClose.onclick = closeModal;
+    const body = el("div", "modal-body", null, card);
+    return { card, body };
+  }
+
+  // pre: { pointId, pointCode, field } = filtros iniciales (el panel abre ya filtrado).
+  function openHistoryPanel(pre = {}) {
+    if (modalBlockedByUnsaved()) return;
+    const { card, body } = openModalCard("Historial", "min(1040px, 96vw)");
+    card.classList.add("hist-panel");
+    const st = { pointId: pre.pointId || "", pointCode: pre.pointCode || "", rows: [], last: null, done: false, seq: 0, loading: false };
+    const bar = el("div", "hist-filters", null, body);
+    const lab = (text) => el("label", "", text, bar);
+    const addOpt = (sel, value, text) => { const o = el("option", "", text, sel); o.value = value; };
+    const selField = el("select", "hist-f-field", null, lab("Campo"));
+    addOpt(selField, "", "Todos");
+    for (const [k, v] of Object.entries(REVIEW.FIELD_LABELS)) addOpt(selField, k, v);
+    if (pre.field && !(pre.field in REVIEW.FIELD_LABELS)) addOpt(selField, pre.field, pre.field);
+    selField.value = pre.field || "";
+    const inFrom = el("input", "hist-f-from", null, lab("Desde (DD-MM-AAAA)"));
+    inFrom.placeholder = "DD-MM-AAAA";
+    inFrom.size = 10;
+    const inTo = el("input", "hist-f-to", null, lab("Hasta (DD-MM-AAAA)"));
+    inTo.placeholder = "DD-MM-AAAA";
+    inTo.size = 10;
+    const selOrigin = el("select", "hist-f-origin", null, lab("Origen"));
+    addOpt(selOrigin, "", "Todos");
+    for (const o of HIST.ORIGINS) addOpt(selOrigin, o, REVIEW.originLabel(o));
+    const chip = el("span", "hist-chip", null, bar);
+    const err = el("div", "hist-error", null, body);
+    err.style.cssText = "color:var(--danger);font-size:12px;min-height:0;";
+    const tableWrap = el("div", "hist-wrap", null, body);
+    const foot = el("div", "hist-foot", null, body);
+    foot.style.cssText = "display:flex;gap:10px;align-items:center;padding-top:8px;font-size:12px;color:var(--text-secondary);";
+
+    const render = () => {
+      chip.replaceChildren();
+      if (st.pointId) {
+        el("span", "active-pill", "Punto: " + (st.pointCode || st.pointId), chip);
+        const bx = el("button", "btn-outline hist-unpoint", "Quitar", chip);
+        bx.onclick = () => { st.pointId = ""; st.pointCode = ""; load(true); };
+      }
+      tableWrap.replaceChildren();
+      if (!st.rows.length) {
+        el("div", "hist-empty", st.loading ? "Leyendo el historial…" : "Sin cambios registrados con estos filtros.", tableWrap).style.cssText = "padding:14px 4px;color:var(--text-secondary);";
+      } else {
+        const table = el("table", "hist-table", null, tableWrap);
+        const trh = el("tr", "", null, el("thead", "", null, table));
+        for (const h of ["Fecha", "Punto", "Campo", "Antes → después", "Origen", "Acción", "Lote", "Motivo"]) el("th", "", h, trh);
+        const tb = el("tbody", "", null, table);
+        for (const e of st.rows) {
+          const tr = el("tr", "hist-row", null, tb);
+          tr.setAttribute("data-id", e.id);
+          el("td", "hist-date", HIST.formatDate(e.at), tr);
+          el("td", "code-mono", e.pointCode || "—", tr);
+          el("td", "", REVIEW.fieldLabel(e.field), tr);
+          el("td", "hist-change", REVIEW.formatValue(e.before) + " → " + REVIEW.formatValue(e.after), tr);
+          el("td", "", REVIEW.originLabel(e.origin), tr);
+          el("td", "", e.action || "", tr);
+          const tdB = el("td", "", REVIEW.batchLabel(e.batchId), tr);
+          tdB.title = e.batchId || "";
+          const inp = el("input", "hist-reason", null, el("td", "", null, tr));
+          inp.value = e.reason || "";
+          inp.placeholder = "Motivo…";
+          inp.maxLength = 300;
+          inp.onchange = () => {
+            dbSetHistoryReason(e.id, inp.value)
+              .then(() => { e.reason = inp.value.trim(); showToast("Motivo guardado."); })
+              .catch((error) => showToast("No se pudo guardar el motivo: " + (error && error.message || error), true));
+          };
+        }
+      }
+      foot.replaceChildren();
+      el("span", "", `Mostrando ${st.rows.length} entrada(s)${st.done ? "" : " · hay más"}`, foot);
+      if (!st.done && st.rows.length) {
+        const more = el("button", "btn-outline hist-more", "Mostrar más", foot);
+        more.disabled = st.loading;
+        more.onclick = () => load(false);
+      }
+    };
+
+    const load = async (reset) => {
+      const b = REVIEW.dateBounds(inFrom.value, inTo.value);
+      err.textContent = b.error || "";
+      if (b.error) return;
+      st.filter = reset || !st.filter ? { pointId: st.pointId, field: selField.value, origin: selOrigin.value, fromMs: b.fromMs, toMs: b.toMs } : st.filter;
+      if (reset) { st.rows = []; st.last = null; st.done = false; }
+      const seq = ++st.seq;
+      st.loading = true;
+      render();
+      try {
+        const page = await dbQueryHistory(st.filter, { limit: HIST_PAGE, after: st.last });
+        if (seq !== st.seq) return;
+        st.rows.push(...page.entries);
+        st.last = page.lastKey;
+        st.done = page.done;
+      } catch (error) {
+        err.textContent = "No se pudo leer el historial: " + (error && error.message || error);
+        st.done = true;
+      }
+      st.loading = false;
+      render();
+    };
+    for (const control of [selField, selOrigin, inFrom, inTo]) control.onchange = () => load(true);
+    for (const control of [inFrom, inTo]) control.onkeydown = (ev) => { if (ev.code === "Enter") load(true); };
+    load(true);
+  }
+
+  // Clic derecho en una celda de la Vista tabla: «¿esto cuándo cambió?» abre el historial ya filtrado por punto y campo.
+  function tvCellContext(ev, cell) {
+    const d = cell.getData();
+    if (!d || d.kind === "red" || !(d.idx >= 0)) return;
+    const f = state.points[d.idx];
+    if (!f) return;
+    ev.preventDefault();
+    const col = cell.getField();
+    const field = tvMarkable().includes(col) ? (TE.COLUMN_FIELD[col] || col) : "";
+    const pointId = String(f.get("id"));
+    const pointCode = getPointCode(f);
+    showPopoverAt(ev.clientX, ev.clientY, (pop) => {
+      el("div", "pop-title", `${pointCode} · ${cell.getColumn().getDefinition().title || col}`, pop);
+      if (field) {
+        const b = el("button", "pop-item tv-ctx-history", "🕘 Ver historial de este dato", pop);
+        b.onclick = () => { closePopover(); openHistoryPanel({ pointId, pointCode, field }); };
+      }
+      const b2 = el("button", "pop-item", "🕘 Historial de este punto", pop);
+      b2.onclick = () => { closePopover(); openHistoryPanel({ pointId, pointCode }); };
+    });
+  }
+
+  // ----- «Por revisar» -----
+  let reviewBadgeCount = -1;
+
+  function reviewPoints() {
+    return state.points.map((f, i) => {
+      const gm = f.get("gnatMeta") || {};
+      return { idx: i, id: String(f.get("id")), code: getPointCode(f), discrepancy: gm.discrepancy || null, fieldDiscrepancies: Array.isArray(gm.fieldDiscrepancies) ? gm.fieldDiscrepancies : [] };
+    });
+  }
+  const reviewRows = () => REVIEW.discrepancyRows(reviewPoints());
+
+  function updateReviewBadge() {
+    try {
+      const n = reviewRows().length;
+      if (n === reviewBadgeCount) return;
+      reviewBadgeCount = n;
+      setBtn(btnReview, "alert", `Por revisar (${n})`, 14);
+      btnReview.style.color = n ? "#B45309" : "";
+    } catch (_) { /* aún no está todo inicializado */ }
+  }
+
+  const reviewFeatureOf = (row) => {
+    const f = state.points[row.idx];
+    if (f && String(f.get("id")) === row.pointId) return f;
+    return state.points.find((p) => String(p.get("id")) === row.pointId) || null;
+  };
+
+  // Una acción sobre N filas = UN paso de deshacer y UN lote de historial (el lote es una sola llamada). Devuelve cuántas aplicó.
+  function reviewResolve(rows, mode, batch) {
+    const accept = mode === "gnat";
+    const work = [];
+    for (const row of rows) {
+      const f = reviewFeatureOf(row);
+      if (f) work.push({ f, row });
+    }
+    if (!work.length) return 0;
+    const feats = [...new Set(work.map((x) => x.f))];
+    const fields = [...new Set(work.map((x) => (x.row.kind === "coordenada" ? "geometry" : x.row.field)))];
+    const label = (accept ? "Aceptar GNAT" : "Mantener el mío") + " (Por revisar" + (batch ? ", en lote)" : ")");
+    pushUndoSnapshot(label);
+    const hist = beginHistory(feats, fields);
+    const keep = [];
+    let done = 0;
+    const dropDiscrepancy = (f, row) => {
+      const gm = { ...(f.get("gnatMeta") || {}) };
+      if (row.kind === "coordenada") {
+        gm.discrepancy = null;
+        if (accept) gm.distMeters = 0;
+      } else {
+        gm.fieldDiscrepancies = (gm.fieldDiscrepancies || []).filter((x) => x.field !== row.field);
+      }
+      f.set("gnatMeta", gm);
+    };
+    for (const { f, row } of work) {
+      if (row.kind === "coordenada") {
+        if (accept) {
+          const ll = row.gnatLonLat || (f.get("gnatMeta") || {}).gnatLonLat;
+          if (!Array.isArray(ll) || ll.length !== 2) continue;
+          setCoordinate(f, ll, "gnat");
+        } else {
+          keep.push({ f, field: "geometry", value: lonLatOf(f) });
+        }
+        dropDiscrepancy(f, row);
+        f.set("coordConfirmed", true); // revisada: la sincronización ya no la mueve ni la vuelve a marcar
+      } else {
+        if (accept) {
+          f.set(row.field, row.gnat);
+        } else {
+          markFields(f, [row.field], "user", { keptGnat: row.gnat });
+          keep.push({ f, field: row.field, value: f.get(row.field) });
+        }
+        dropDiscrepancy(f, row);
+      }
+      done++;
+    }
+    if (!done) {
+      state.undoStack.pop();
+      return 0;
+    }
+    for (const f of feats) {
+      const gm = f.get("gnatMeta") || {};
+      if (!gm.discrepancy && !(gm.fieldDiscrepancies || []).length && f.get("syncStatus") === "mismatch") {
+        f.set("syncNote", "");
+        f.set("syncStatus", "ok");
+      }
+    }
+    hist.commit({ origin: accept ? "gnat" : "user", action: (accept ? "Aceptar GNAT" : "Mantener el mío") + " (Por revisar)", batchId: HIST.batchId({ kind: batch ? "revisionlote" : "revision" }), keep });
+    styleCache = new WeakMap();
+    ensureVectorLayer();
+    markDirty();
+    refreshAll();
+    return done;
+  }
+
+  function openReviewModal() {
+    if (modalBlockedByUnsaved()) return;
+    const { card, body } = openModalCard("Por revisar", "min(860px, 96vw)");
+    card.classList.add("rev-panel");
+    const st = { limit: REVIEW_PAGE };
+    const sum = el("div", "rev-summary", null, body);
+    sum.style.cssText = "font-weight:700;font-size:14px;padding-bottom:6px;";
+    const batch = el("div", "rev-batch", null, body);
+    batch.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);";
+    el("span", "", "Aceptar GNAT si difiere menos de", batch);
+    const inX = el("input", "rev-x", null, batch);
+    inX.value = "3";
+    inX.size = 3;
+    inX.setAttribute("aria-label", "Umbral en metros");
+    el("span", "", "m", batch);
+    const cnt = el("span", "rev-batch-count", null, batch);
+    cnt.style.cssText = "font-size:12px;color:var(--text-secondary);";
+    const bBatch = el("button", "btn-primary rev-batch-apply", "Aceptar en lote", batch);
+    const list = el("div", "rev-list", null, body);
+
+    const afterAction = (n, what) => { showToast(n ? `${what}: ${n} discrepancia(s).` : "No se pudo aplicar.", !n); render(); };
+    const render = () => {
+      const rows = reviewRows();
+      sum.textContent = rows.length ? `${rows.length} por revisar` : "Nada por revisar: tus datos y los de GNAT no tienen discrepancias pendientes.";
+      const x = REVIEW.parseThreshold(inX.value);
+      const sel = x === null ? [] : REVIEW.batchByThreshold(rows, x);
+      const coordCount = rows.filter((r) => r.kind === "coordenada").length;
+      cnt.textContent = x === null ? "Escribí un número de metros mayor que 0." : `Se aceptan ${sel.length} de ${coordCount} coordenadas.`;
+      bBatch.disabled = sel.length === 0;
+      bBatch.onclick = () => {
+        const now = REVIEW.batchByThreshold(reviewRows(), REVIEW.parseThreshold(inX.value));
+        afterAction(reviewResolve(now, "gnat", true), "Aceptado GNAT en lote");
+      };
+      list.replaceChildren();
+      for (const r of rows.slice(0, st.limit)) {
+        const row = el("div", "rev-row", null, list);
+        row.setAttribute("data-rowkey", r.rowKey);
+        row.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--border);";
+        el("span", "code-mono rev-code", r.code, row).style.fontWeight = "700";
+        const t = el("span", "rev-text", r.text, row);
+        t.style.cssText = "flex:1;min-width:180px;";
+        const bG = el("button", "btn-outline rev-accept", "Aceptar GNAT", row);
+        bG.onclick = () => afterAction(reviewResolve([r], "gnat", false), "Aceptado GNAT");
+        const bM = el("button", "btn-outline rev-keep", "Mantener el mío", row);
+        bM.onclick = () => afterAction(reviewResolve([r], "mine", false), "Se mantiene lo tuyo");
+        const bGo = el("button", "btn-outline rev-go", "Ir al punto", row);
+        bGo.onclick = () => {
+          const f = reviewFeatureOf(r);
+          const i = f ? state.points.indexOf(f) : -1;
+          if (i < 0) return;
+          closeModal();
+          navigateTo(i);
+        };
+      }
+      if (rows.length > st.limit) {
+        const more = el("button", "btn-outline rev-more", `Mostrar más (${rows.length - st.limit} restantes)`, list);
+        more.onclick = () => { st.limit += REVIEW_PAGE; render(); };
+      }
+    };
+    inX.oninput = render;
+    render();
+  }
+  btnReview.onclick = openReviewModal;
+  // ===== R26 S5-S6: fin =====
 
   // ===== R26 puerta de escritura: inicio =====
   // R26·S1-S3 — applyTableEdits es la ÚNICA puerta por la que la Vista tabla escribe datos. Qué se acepta lo
@@ -5089,6 +5471,9 @@
 
       const bEdit = el("button", "pop-item", "📋 Detalles / Propiedades y observaciones...", pop);
       bEdit.onclick = () => { closePopover(); openEditPointModal(idx); };
+
+      const bHistory = el("button", "pop-item", "🕘 Historial de este punto", pop);
+      bHistory.onclick = () => { closePopover(); openHistoryPanel({ pointId: String(f.get("id")), pointCode: getPointCode(f) }); };
 
       const bSt = el("button", "pop-item", "🚦 Cambiar estado ▾", pop);
       bSt.onclick = () => openAssignStatusPopover(bSt);
@@ -6400,7 +6785,7 @@
 
   function modalHasUnsavedChanges() {
     const card = modalBackdrop.querySelector(".modal-card");
-    if (!card || !card.__initial) return false;
+    if (!card || !card.__initial || card.__noGuard) return false;
     const now = modalFieldValues(card);
     if (now.length !== card.__initial.length) return true;
     return now.some((v, i) => v !== card.__initial[i]);
@@ -6753,6 +7138,7 @@
         title: "Proyecto y caché",
         lines: [
           { label: "Proyecto", value: `${state.projectId} · ${state.projectName} · ${state.points.length} punto(s)` },
+          INFO.describeReview(reviewRows().length),
           { label: "Postes en caché global", value: String(stores.gnat_catalog) },
           { label: "Precarga", value: prefetch.error ? `error: ${prefetch.error}` : prefetch.running ? (prefetch.paused ? "en pausa" : "corriendo") + ` · ${prefetch.saved} guardados` : `detenida · ${prefetch.saved} guardados` },
           { label: "Fase de la precarga (consultas / diferidos)", value: prefetchProgressText() || "sin corrida en esta sesión" },
@@ -6919,6 +7305,12 @@
         if (inpSsee && f.get("sseeCode") && !inpSsee.value.trim()) inpSsee.value = String(f.get("sseeCode")).replace(/^SSEE\s+/i, "");
         if (selProt && f.get("proteccionTipo") && !selProt.value) selProt.value = f.get("proteccionTipo");
       };
+
+      const bFichaHist = el("button", "btn-outline", "", mHead);
+      setBtn(bFichaHist, "note", "Historial", 12);
+      bFichaHist.style.cssText = "padding:2px 8px;font-size:11px;";
+      bFichaHist.title = "Historial de este punto";
+      bFichaHist.onclick = () => openHistoryPanel({ pointId: String(f.get("id")), pointCode: getPointCode(f) });
 
       const mGrid = el("div", "meta-grid", null, metaCard);
       const kv = (k, v) => {

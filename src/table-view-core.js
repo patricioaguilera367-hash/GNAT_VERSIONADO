@@ -37,7 +37,8 @@
   // `editSpecs` (opcional, de table-edit-core.columnSpecs): { id: {editable, editor, editorParams} | {locked, reason} }.
   // Sin él ninguna columna declara editor. Una columna bloqueada lleva candado (clase tv-locked) y su motivo
   // como tooltip de encabezado y de celda.
-  const buildColumns = (columns, cellFormatters = {}, editSpecs = null) =>
+  // `markable` (opcional): ids de columna que llevan la marca de procedencia (R26 S5); la fila trae `prov[id] = {letter, title}`.
+  const buildColumns = (columns, cellFormatters = {}, editSpecs = null, markable = null) =>
     (columns || [])
       .filter((c) => c && !VIEW_EXCLUDED.has(c.id))
       .map((c) => {
@@ -71,6 +72,25 @@
             return out;
           };
         }
+        if (markable && markable.has(c.id)) {
+          const inner = def.formatter;
+          def.formatter = (cell, params, onRendered) => {
+            const doc = cell.getElement().ownerDocument;
+            const out = inner ? inner(cell, params, onRendered) : String(cell.getValue() ?? "");
+            const mark = (cell.getData().prov || {})[c.id];
+            if (!mark) return out;
+            // El contenido sigue siendo el mismo (copiar y ordenar leen el dato, no el nodo); la letra sale por CSS.
+            const wrap = doc.createElement("span");
+            wrap.className = "tv-cell-prov";
+            if (out && typeof out === "object" && out.nodeType) wrap.appendChild(out); else wrap.appendChild(doc.createTextNode(String(out ?? "")));
+            const dot = doc.createElement("i");
+            dot.className = "tv-prov tv-prov-" + mark.letter;
+            dot.setAttribute("data-o", mark.letter);
+            dot.setAttribute("title", mark.title);
+            wrap.appendChild(dot);
+            return wrap;
+          };
+        }
         return def;
       });
 
@@ -78,7 +98,7 @@
   // `networkPoleRow` (traen `.pole`). deps = { columnValues, getPointColor, indexOf,
   // zoneMeta(id) -> {name,color}, supMeta(f) -> {color}, statusMeta(f) -> {color} }.
   const buildRows = (items, deps) => {
-    const { columnValues, getPointColor, indexOf, zoneMeta, supMeta, statusMeta } = deps;
+    const { columnValues, getPointColor, indexOf, zoneMeta, supMeta, statusMeta, provenanceOf } = deps;
     const one = (f, id) => String(columnValues(f, id)[0] ?? "");
     return (items || []).map((f) => {
       const red = Boolean(f.pole);
@@ -101,7 +121,9 @@
         estadoColor: st ? st.color || "" : "",
         equipo: one(f, "equipo"),
         dist: one(f, "dist"),
-        coci: one(f, "coci")
+        coci: one(f, "coci"),
+        // R26 S5: marca de procedencia por columna (sólo las que la app declara editables); un poste de red no tiene.
+        prov: red || !provenanceOf ? {} : provenanceOf(f)
       };
     });
   };

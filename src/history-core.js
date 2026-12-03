@@ -73,5 +73,9 @@
     return out;
   };
 
-  window.__C_HISTORY = { ORIGINS, makeEntry, formatDate, batchId, codeChangeObservation, diffToEntries };
+  // El motivo editable (S6): única forma de cambiar una entrada ya escrita. Devuelve una copia; recorta y limita.
+  const MAX_REASON = 300;
+  const withReason = (entry, reason) => ({ ...entry, reason: String(reason ?? "").trim().slice(0, MAX_REASON) });
+
+  window.__C_HISTORY = { ORIGINS, makeEntry, formatDate, batchId, codeChangeObservation, diffToEntries, withReason };
 })();

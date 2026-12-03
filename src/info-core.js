@@ -55,6 +55,12 @@
     value: Number.isFinite(count) ? `${count} entrada(s)` : "no disponible"
   });
 
+  // R26 / S6 — línea «Por revisar»: discrepancias con GNAT que esperan decisión (se resuelven en el botón «Por revisar»).
+  const describeReview = (count) => ({
+    label: "Por revisar (discrepancias con GNAT)",
+    value: Number.isFinite(count) ? (count === 0 ? "0: nada pendiente" : `${count} pendiente(s) · botón «Por revisar» de la barra superior`) : "no disponible"
+  });
+
   const groupPatchnotes = (list) => (Array.isArray(list) ? list : []).map((e) => ({
     version: String(e?.version ?? ""),
     fecha: String(e?.fecha ?? ""),
@@ -101,5 +107,5 @@
       .slice(0, top);
   };
 
-  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine, descriptionTypes, describeHistory };
+  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine, descriptionTypes, describeHistory, describeReview };
 })();
