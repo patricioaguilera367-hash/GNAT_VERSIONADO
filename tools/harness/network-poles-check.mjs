@@ -185,7 +185,8 @@ if (need("networkPoleRow") && need("selectNetworkPoles")) {
 {
   check("showIntermediosInTable no queda como camino exclusivo", (appSrc.match(/showIntermediosInTable/g) || []).length, 0);
   check("el chip viejo «Interm.» no existe", /`Interm\. \(/.test(appSrc), false);
-  check("un solo chip «Postes de red (n)»", (appSrc.match(/Postes de red \(\$\{/g) || []).length, 1);
+  // R25b·S6: el chip «Postes de red (n)» pasó a ser el segmento «Red (n)» del control de alcance (mismo interruptor).
+  check("un solo segmento «Red (n)»", appSrc.split("segBtn(`Red (${").length - 1, 1);
 }
 
 // ---- 10. R23·T23f: apagado por defecto en TODA entrada (la bandera no se guarda en el proyecto)

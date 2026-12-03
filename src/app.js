@@ -1346,42 +1346,43 @@
   // =========================================================================
   // 7. CONSTRUCCIÓN DE LA INTERFAZ (3 ZONAS)
   // =========================================================================
+  // R25·S8 — la barra superior en tres capas, de izquierda a derecha: globales (Archivo, nombre del proyecto,
+  // guardado) · contexto (Vista, Análisis MT) · ventana (Tabla, Vista tabla, Por revisar, y tras un separador
+  // minimizar y cerrar). Nunca baja a dos filas: bajo TOPBAR_COMPACT_WIDTH, o cuando el ancho disponible no
+  // alcanza (fitTopbar), los rótulos pasan a íconos; todo botón lleva title y aria-label para eso.
   const topbar = el("header", "topbar");
-  const topLeft = el("div", "topbar-left", null, topbar);
-  const topRight = el("div", "topbar-right", null, topbar);
+  const tbGlobal = el("div", "tb-global topbar-layer", null, topbar);
+  el("div", "tb-sep", null, topbar);
+  const tbContext = el("div", "tb-context topbar-layer", null, topbar);
+  const tbWindow = el("div", "tb-window topbar-layer", null, topbar);
 
-  const btnArchivo = el("button", "btn-outline", "", topLeft);
+  const btnArchivo = el("button", "btn-outline", "", tbGlobal);
   setBtn(btnArchivo, "folder", "Archivo", 14, true);
-  btnArchivo.title = "Proyectos, importar tabla Excel/KMZ/CSV, exportar y carpeta de respaldo";
+  labelBtn(btnArchivo, "Archivo: proyectos, importar tabla Excel/KMZ/CSV, exportar y carpeta de respaldo");
 
-  const projNameInput = el("input", "proj-name", null, topLeft);
+  const projNameInput = el("input", "proj-name", null, tbGlobal);
   projNameInput.type = "text";
   projNameInput.value = state.projectName;
   projNameInput.title = "Nombre del proyecto (clic para renombrar)";
+  projNameInput.setAttribute("aria-label", "Nombre del proyecto");
   projNameInput.addEventListener("change", () => {
     state.projectName = projNameInput.value.trim() || "Proyecto sin título";
     projNameInput.value = state.projectName;
     markDirty();
   });
 
-  const saveBadge = el("span", "save-badge", "", topLeft);
+  const saveBadge = el("span", "save-badge", "", tbGlobal);
   saveBadge.innerHTML = '<span class="save-dot"></span><span>Sin datos</span>';
   saveBadge.title = "Autoguardado: solo en este navegador (IndexedDB); no se escribe ningun archivo en disco.";
   saveBadge.onclick = () => autosaveNow();
-  el("div", "divider", null, topLeft);
 
-  const btnZonas = el("button", "btn-outline", "", topLeft);
-  setBtn(btnZonas, "layers", "Zonas", 14, true);
-  btnZonas.title = "Administrar zonas (D / T / F / personalizadas) y sus polígonos";
-
-  const btnVista = el("button", "btn-outline", "", topLeft);
+  const btnVista = el("button", "btn-outline", "", tbContext);
   setBtn(btnVista, "eye", "Vista", 14, true);
-  btnVista.title = "Capas visuales, pines de postes (H), etiquetas y detalle WMTS (+1/+2/+3)";
+  labelBtn(btnVista, "Vista: capas visuales, pines de postes (H), etiquetas, polígonos de zona y detalle WMTS (+1/+2/+3)");
 
-  const btnRedMt = el("button", "btn-outline", "", topLeft);
-  setBtn(btnRedMt, "zap", "Red MT", 14, true);
-  btnRedMt.title = "Analizar red MT, sincronizar seleccionados con GNAT o limpiar tramos";
-  const btnAnalyzeMt = btnRedMt; // alias de compatibilidad
+  const btnAnalysisMt = el("button", "btn-outline", "", tbContext);
+  setBtn(btnAnalysisMt, "zap", "Análisis MT", 14, true);
+  labelBtn(btnAnalysisMt, "Análisis MT: analizar la red MT, sincronizar con GNAT o limpiar tramos");
 
   const toggleHidePoles = () => {
     state.hidePoles = !state.hidePoles;
@@ -1389,7 +1390,7 @@
     showToast(state.hidePoles ? "Pines de postes ocultos (pulsa H para mostrar)." : "Pines de postes visibles.");
   };
 
-  const btnFitAll = el("button", "btn-outline icon-btn", "", topRight);
+  const btnFitAll = el("button", "btn-outline icon-btn", "", tbWindow);
   setBtn(btnFitAll, "maximize", "", 14);
   btnFitAll.title = "Encuadrar elementos visibles";
   btnFitAll.setAttribute("aria-label", "Encuadrar elementos visibles");
@@ -1398,23 +1399,40 @@
     if (vis.length) fitPoints(vis);
   };
 
-  const btnToggleDrawer = el("button", "active-pill", "", topRight);
+  const btnToggleDrawer = el("button", "active-pill", "", tbWindow);
   setBtn(btnToggleDrawer, "table", "Tabla", 14);
+  labelBtn(btnToggleDrawer, "Tabla: mostrar u ocultar el panel lateral");
   // R24/R26: vista grande sobre los mismos datos (se edita sólo por applyTableEdits); el atajo es V.
-  const btnTableView = el("button", "btn-outline", "", topRight);
+  const btnTableView = el("button", "btn-outline", "", tbWindow);
   setBtn(btnTableView, "maximize", "Vista tabla", 14);
-  btnTableView.title = "Vista tabla (V): los puntos del proyecto en una grilla grande, editable (celdas sin candado)";
+  labelBtn(btnTableView, "Vista tabla (V): los puntos del proyecto en una grilla grande, editable (celdas sin candado)");
   btnTableView.setAttribute("aria-pressed", "false");
   // R26 S6: lista de discrepancias con GNAT que esperan decisión; el contador se mantiene en renderTable.
-  const btnReview = el("button", "btn-outline", "", topRight);
-  setBtn(btnReview, "alert", "Por revisar (0)", 14);
-  btnReview.title = "Por revisar: discrepancias de coordenada y de campos entre tus datos y GNAT";
-  const btnCollapse = el("button", "btn-outline icon-btn", "", topRight);
+  const btnReview = el("button", "btn-outline", "", tbWindow);
+  setReviewBtn(0);
+  el("div", "tb-sep", null, tbWindow);
+  const btnCollapse = el("button", "btn-outline icon-btn", "", tbWindow);
   setBtn(btnCollapse, "minus", "", 14);
   labelBtn(btnCollapse, "Minimizar panel");
-  const btnClose = el("button", "btn-outline icon-btn", "", topRight);
+  const btnClose = el("button", "btn-outline icon-btn", "", tbWindow);
   setBtn(btnClose, "x", "", 14);
   labelBtn(btnClose, "Cerrar Centrality Local");
+
+  // «Por revisar (n)»: el rótulo se oculta con los íconos, el contador (insignia) no.
+  function setReviewBtn(n) {
+    btnReview.innerHTML = iconHtml("alert", 14) + '<span>Por revisar</span> <span class="rev-badge">(' + n + ")</span>";
+    labelBtn(btnReview, `Por revisar (${n}): discrepancias de coordenada y de campos entre tus datos y GNAT`);
+  }
+  const TOPBAR_COMPACT_WIDTH = 1100;
+  // Se achica de a poco hasta que entre en una fila: 1 = sin rótulos en la capa de ventana; 2 (tb-compact) = todo a íconos;
+  // 3 = además el nombre del proyecto se acorta. Bajo TOPBAR_COMPACT_WIDTH se parte directo del nivel 2.
+  function fitTopbar() {
+    for (let level = w.innerWidth < TOPBAR_COMPACT_WIDTH ? 2 : 0; level <= 3; level += 1) {
+      topbar.dataset.fit = String(level);
+      topbar.classList.toggle("tb-compact", level >= 2);
+      if (topbar.scrollWidth <= topbar.clientWidth + 1) break;
+    }
+  }
 
   // DOCK INFERIOR
   const dock = el("div", "dock");
@@ -1470,10 +1488,16 @@
   btnCompact.innerHTML = iconHtml("table", 14);
   labelBtn(btnCompact, "Vista compacta (N° y Código)");
   btnCompact.setAttribute("aria-pressed", "false");
+  // R25·S6 — «Columnas» es un ícono del encabezado de la tabla, no una píldora de filtro.
+  const btnColumns = el("button", "icon-btn", "", searchRow);
+  setBtn(btnColumns, "columns", "", 14);
+  labelBtn(btnColumns, "Columnas: mostrar u ocultar columnas de la tabla");
+  btnColumns.onclick = () => { openColumnsVisibilityPopover(btnColumns); };
 
   const searchMissingNote = el("div", "search-missing-note hidden", null, drawerHead);
-  const filterChips = el("div", "filter-chips", null, drawerHead);
-  const syncQueueBar = el("div", "sync-queue-bar hidden", null, drawer);
+  const filterBar = el("div", "filter-bar", null, drawerHead);
+  let catalogOpen = false;
+  const catalogBlock = el("div", "catalog-block hidden", null, drawer);
   // La esquina flota sobre el extremo izquierdo de la barra de desplazamiento horizontal, que
   // arranca después de ella (margen del track en styles.js): un contenedor propio la ancla a la tabla.
   const tableHost = el("div", "table-host", null, drawer);
@@ -1648,6 +1672,7 @@
     topbar.style.width = "auto";
     topbar.style.maxWidth = `${maxBarW}px`;
     topbar.style.top = `${topPx}px`;
+    fitTopbar();
 
     drawer.style.top = `${Math.max(topPx + 46, gnatDropBottom > 0 ? gnatDropBottom + 8 : 0)}px`;
     drawer.style.right = `${rightGap}px`;
@@ -2434,7 +2459,7 @@
       while (queue.length > 0 && visitedNodes.length <= MAX_NODES && !cancelled) {
         const cur = queue.shift();
         const labelNow = cur.hintCode || cur.id;
-        modeBannerText.textContent = `⚡ Red MT: ${labelNow} (${nodeMeta.size} nodos · ${discoveredSpans.size} tramos · ${discoveredOpenings.length} aperturas)...`;
+        modeBannerText.textContent = `⚡ Análisis MT: ${labelNow} (${nodeMeta.size} nodos · ${discoveredSpans.size} tramos · ${discoveredOpenings.length} aperturas)...`;
 
         let neighborhood = await inspectPoleNeighborhoodInGnat(cur.hintCode, cur.lonlat, [], true);
         if (cur.isSeed && neighborhood.spans.length === 0 && cur.hintCode && !cur.hintCode.startsWith("N_") && cur.hintCode !== "SIN CÓDIGO") {
@@ -2971,7 +2996,8 @@
         prefetch.saved = p.saved; prefetch.running = p.running; prefetch.paused = p.paused; prefetch.stats = p.stats || prefetch.stats;
         const nowMs = Date.now();
         if (!p.running || nowMs - (prefetch.lastNetRefresh || 0) > 5000) { prefetch.lastNetRefresh = nowMs; refreshNetworkCache(); }
-        renderFilterChips();
+        renderFilterControls();
+        renderCatalogBlock();
       },
       search: async (prefix) => {
         const res = await gnatRequestRaw("svc_wmc.php", w.Ext.apply({
@@ -3074,144 +3100,149 @@
     core.start(codes, { full }).catch((e) => {
       prefetch.error = String(e?.message || e);
       prefetch.running = false;
-      renderFilterChips();
+      renderFilterControls();
+      renderCatalogBlock();
     });
   }
 
-  function renderFilterChips() {
-    filterChips.replaceChildren();
-    const makeChip = (label, isOn, onClick, dotColor = null, title = "") => {
-      const c = el("button", "chip" + (isOn ? " on" : ""), null, filterChips);
-      if (title) c.title = title;
-      if (dotColor) {
-        const d = el("span", "dot", null, c);
-        d.style.background = dotColor;
+  // R25·S6 — el panel de filtros se divide por ROL, cada uno con su propio patrón visual:
+  //   alcance      → control segmentado (Todos | Postes | Aperturas | Red): UNO elegido;
+  //   filtros      → botones desplegables con insignia de cantidad: abren los popovers de siempre;
+  //   activos      → fichas removibles + «Limpiar todo», derivadas del estado que ya filtra.
+  // Nada de esto es un modelo de filtro nuevo: todo lee y escribe state.columnFilters, state.search,
+  // state.hiddenZoneAreas y state.showNetworkPoles, como los chips que reemplaza. Las reglas de alcance y
+  // de fichas son puras y viven en src/table-core.js (scopeOf, setScope, buildFilterTokens).
+  const tokenColumnLabel = (colId) => ({ sup: "Supervisor", tipo: "Tipo" }[colId] || TABLE_COLUMNS.find((c) => c.id === colId)?.label || colId);
+  const tokenValueLabel = (colId, key) => {
+    if (key === EMPTY_FILTER_KEY) {
+      const anyEmpty = state.points.some((f) => {
+        const vals = columnValues(f, colId);
+        return vals.length === 0 || vals.some((v) => String(v === undefined || v === null ? "" : v).trim() === "");
+      });
+      return !anyEmpty ? "" : colId === "zona" ? "Sin zona" : colId === "estado" ? "Sin estado" : "(Vacías)";
+    }
+    if (colId === "tipo") return { punto: "Postes", apertura: "Aperturas", remate: "Remates" }[key] || key;
+    if (colId === "zona") { for (const z of state.zones.values()) if (zoneKey(z.id) === key) return z.name || z.id; }
+    if (colId === "estado") { for (const st of state.statuses.values()) if (statusKey(st) === key) return st.name; }
+    for (const f of state.points) {
+      for (const raw of columnValues(f, colId)) {
+        const text = String(raw === undefined || raw === null ? "" : raw).trim();
+        if (text && CAT.foldText(text) === key) return text;
       }
-      el("span", "", label, c);
-      c.onclick = onClick;
-      return c;
+    }
+    return key;
+  };
+
+  function renderFilterControls() {
+    filterBar.replaceChildren();
+    const { scopeOf, setScope, buildFilterTokens } = window.__C_TABLE_CORE;
+    const tipoFilter = state.columnFilters.get("tipo") || null;
+    const scope = scopeOf(tipoFilter);
+    const writeTipo = (next) => {
+      if (next) state.columnFilters.set("tipo", next);
+      else state.columnFilters.delete("tipo");
     };
 
-    // El filtro por tipo vive en el motor unico: columnFilters["tipo"] guarda los tipos
-    // visibles (inclusion). Los chips son su vista, no un estado propio.
-    const typeKey = (t) => CAT.foldText(t);
-    const typeOn = (t) => {
-      const cur = state.columnFilters.get("tipo");
-      return Boolean(cur && cur.has(typeKey(t)));
+    // (a) Alcance: segmentado. Postes y Aperturas escriben columnFilters["tipo"] (inclusión), igual que
+    // antes: el chip «Aperturas» (con una ✕ decorativa) era sólo el filtro de tipo APERTURA, no una acción de cerrar.
+    const seg = el("div", "seg", null, filterBar);
+    seg.setAttribute("role", "group");
+    seg.setAttribute("aria-label", "Alcance de la tabla");
+    const segBtn = (label, isOn, onClick, title, extraClass = "") => {
+      const b = el("button", "seg-btn" + (isOn ? " on" : "") + extraClass, label, seg);
+      b.setAttribute("aria-pressed", isOn ? "true" : "false");
+      b.title = title;
+      b.onclick = onClick;
+      return b;
     };
-    const toggleTypeChip = (t) => {
-      const cur = new Set(state.columnFilters.get("tipo") || []);
-      if (cur.has(typeKey(t))) cur.delete(typeKey(t));
-      else cur.add(typeKey(t));
-      if (cur.size === 0) state.columnFilters.delete("tipo");
-      else state.columnFilters.set("tipo", cur);
-      refreshAll();
-    };
-    const hasAnyFilter = state.columnFilters.size > 0;
-    makeChip("Todos", !hasAnyFilter, () => {
-      state.hiddenZoneAreas.clear();
-      state.columnFilters.clear();
-      refreshAll();
-    });
-
-    // S22: los chips son el resumen del filtro por columna, no un mecanismo paralelo.
-    // Quitar el chip borra el filtro de esa columna en el acto, sin paso de Aplicar.
-    for (const [colId, filter] of state.columnFilters) {
-      const col = TABLE_COLUMNS.find(c => c.id === colId);
-      if (!col) continue;
-      // Supervisor tiene su propio chip con el popover de tildes y el conteo N/M.
-      // Dibujar ademas el generico daria dos chips para el mismo estado: una sola
-      // vista, igual que una sola fuente. La flecha del encabezado de Sup escribe
-      // en este mismo mapa, asi que ese chip tambien la representa.
-      if (colId === "sup" || colId === "estado") continue;
-      const label = `${col.label || colId} (${filter ? filter.size : 0}) ✕`;
-      makeChip(label, true, () => {
-        state.columnFilters.delete(colId);
+    segBtn("Todos", scope === "todos", () => { writeTipo(setScope(tipoFilter, "todos")); refreshAll(); }, "Postes y aperturas, sin filtro de tipo");
+    segBtn("Postes", scope === "postes", () => { writeTipo(setScope(tipoFilter, "postes")); refreshAll(); }, "Sólo postes");
+    segBtn("Aperturas", scope === "aperturas", () => { writeTipo(setScope(tipoFilter, "aperturas")); refreshAll(); }, "Sólo aperturas");
+    const netCount = getNetworkPoles().length;
+    if (netCount > 0) {
+      // Interruptor propio de siempre (los postes de red no están en la tabla): con un filtro de tipo que no
+      // incluya intermedios, se ocultan.
+      segBtn(`Red (${netCount})`, state.showNetworkPoles, () => {
+        state.showNetworkPoles = !state.showNetworkPoles;
         refreshAll();
-      }, null, `Quitar el filtro de la columna ${col.label || colId}`);
+      }, "Postes de la red (recorrido + precarga) que no están en la tabla. Interruptor propio: con un filtro de tipo activo que no incluya intermedios, se ocultan.", " seg-net");
     }
 
-    makeChip("Postes", typeOn("PUNTO"), () => toggleTypeChip("PUNTO"));
-    makeChip("Aperturas ✕", typeOn("APERTURA"), () => toggleTypeChip("APERTURA"), OPENING_COLOR);
-
-    // Un chip por categoría, como Zonas y Estados: el patrón de la app.
-    const supAll = [...new Set(state.points.map(f => getSupId(f)))];
+    // (b) Filtros: desplegables con insignia. Cada uno abre su popover existente.
+    const dd = el("div", "filter-dd", null, filterBar);
+    const fbtn = (label, count, title, onOpen) => {
+      const b = el("button", "fbtn" + (count > 0 ? " active" : ""), null, dd);
+      const t = el("span", "", count > 0 ? `${label} · ` : label, b);
+      if (count > 0) el("span", "fbadge", String(count), t);
+      t.appendChild(doc.createTextNode(" ▾"));
+      b.title = title;
+      b.setAttribute("aria-label", count > 0 ? `${label}, ${count} activos` : label);
+      b.onclick = (ev) => onOpen(ev.currentTarget);
+      return b;
+    };
+    // La insignia cuenta los valores que el filtro deja pasar y que algún punto tiene (como la ficha).
+    const activeCount = (colId) => [...(state.columnFilters.get(colId) || [])].filter((k) => tokenValueLabel(colId, k) !== "").length;
+    const supAll = [...new Set(state.points.map((f) => getSupId(f)))];
     if (supAll.length > 1) {
-      // S22: el chip es una vista del filtro de columna `sup`, no un estado propio.
-      // La clave guarda los supervisores VISIBLES (inclusión); ausente = todos visibles.
-      const supFilter = state.columnFilters.get("sup") || null;
-      const supActive = supFilter !== null;
-      const supVis = supActive ? supFilter.size : supAll.length;
-      const supLabel = supActive
-        ? `Supervisor (${supVis}/${supAll.length}) ▾`
-        : "Supervisor ▾";
-      const cSup = makeChip(supLabel, supActive, (ev) => {
-        openSupervisorsVisibilityPopover(ev.currentTarget);
-      }, null, "Filtrar por supervisor");
-      cSup.style.fontWeight = "600";
+      fbtn("Supervisor", activeCount("sup"), "Filtrar por supervisor", openSupervisorsVisibilityPopover);
+    }
+    fbtn("Zonas", state.columnFilters.has("zona") ? activeCount("zona") : state.hiddenZoneAreas.size, "Mostrar u ocultar el área pintada de cada zona y filtrar sus puntos", openZonesVisibilityPopover);
+    fbtn("Estados", activeCount("estado"), "Filtrar por estado de ejecución o crear nuevos estados", openStatusesVisibilityPopover);
+    const remateCount = state.points.filter((f) => f.get("esRemate")).length;
+    const remateOn = Boolean(tipoFilter && tipoFilter.has(CAT.foldText("REMATE")));
+    if (remateCount > 0 || remateOn) {
+      const rb = el("button", "fbtn fbtn-toggle" + (remateOn ? " active" : ""), null, dd);
+      el("span", "dot", null, rb).style.background = "#7C3AED";
+      el("span", "", `Remates (${remateCount})`, rb);
+      rb.setAttribute("aria-pressed", remateOn ? "true" : "false");
+      rb.title = "Mostrar sólo remates. Combinable con Postes o Aperturas";
+      rb.onclick = () => {
+        const cur = new Set(state.columnFilters.get("tipo") || []);
+        const k = CAT.foldText("REMATE");
+        if (cur.has(k)) cur.delete(k); else cur.add(k);
+        writeTipo(cur.size ? cur : null);
+        refreshAll();
+      };
     }
 
-    const remateCount = state.points.filter(f => f.get("esRemate")).length;
-    if (remateCount > 0 || typeOn("REMATE")) {
-      makeChip(`▲ Remates (${remateCount})`, typeOn("REMATE"), () => toggleTypeChip("REMATE"), "#7C3AED", "Combinable con otros filtros");
+    // (c) Filtros activos: una ficha por filtro, con la ✕ en la ficha, y «Limpiar todo». Sin filtros, no hay fila.
+    const tokens = buildFilterTokens({
+      columnFilters: state.columnFilters,
+      search: state.search,
+      hiddenZoneAreas: state.hiddenZoneAreas.size,
+      columnLabel: tokenColumnLabel,
+      valueLabel: tokenValueLabel
+    });
+    const row = el("div", "filter-tokens" + (tokens.length === 0 ? " hidden" : ""), null, filterBar);
+    for (const tk of tokens) {
+      const chipEl = el("span", "ftoken", null, row);
+      el("span", "", tk.label, chipEl);
+      const x = el("button", "ftoken-x", "✕", chipEl);
+      labelBtn(x, `Quitar el filtro ${tk.label}`);
+      x.onclick = () => {
+        if (tk.kind === "column") state.columnFilters.delete(tk.colId);
+        else if (tk.kind === "search") { searchInput.value = ""; state.search = ""; state.lastSearchMissing = []; }
+        else { state.hiddenZoneAreas.clear(); markDirty(); }
+        refreshAll();
+      };
+    }
+    if (tokens.length > 0) {
+      const clr = el("button", "ftoken-clear", "Limpiar todo", row);
+      labelBtn(clr, "Quitar todos los filtros activos");
+      clr.onclick = () => {
+        state.hiddenZoneAreas.clear();
+        state.columnFilters.clear();
+        searchInput.value = "";
+        state.search = "";
+        state.lastSearchMissing = [];
+        markDirty();
+        refreshAll();
+      };
     }
 
-    {
-      const netCount = getNetworkPoles().length;
-      if (netCount > 0) {
-        makeChip(`Postes de red (${netCount})`, state.showNetworkPoles, () => {
-          state.showNetworkPoles = !state.showNetworkPoles;
-          refreshAll();
-        }, "#64748B", "Postes de la red (recorrido + precarga) que no están en la tabla. Interruptor propio: con un filtro de tipo activo que no incluya intermedios, se ocultan.");
-      }
-    }
-
-    // Desplegable compacto de visibilidad de Zonas (desmarcas 1 para ocultarla)
-    const totalZones = state.zones.size + 1; // + Sin zona
-    // El chip cuenta áreas, que es el eje que la palabra «zona» describe. Los puntos
-    // de cada zona tienen su propia casilla etiquetada en el popover.
-    const visibleZones = Math.max(0, totalZones - state.hiddenZoneAreas.size);
-    const zChipLabel = state.hiddenZoneAreas.size > 0 ? `Zonas (${visibleZones}/${totalZones}) ▾` : "Zonas ▾";
-    const cZones = makeChip(zChipLabel, state.hiddenZoneAreas.size > 0, (ev) => {
-      openZonesVisibilityPopover(ev.currentTarget);
-    }, null, "Mostrar u ocultar el área pintada de cada zona");
-    cZones.style.fontWeight = "600";
-
-    // Desplegable compacto de visibilidad de Estados
-    const totalSt = state.statuses.size;
-    const stActive = state.columnFilters.has("estado");
-    const visSt = [...state.statuses.values()].filter(isStatusVisible).length;
-    const stChipLabel = stActive ? `Estados (${visSt}/${totalSt}) ▾` : "Estados ▾";
-    const cSt = makeChip(stChipLabel, stActive, (ev) => {
-      openStatusesVisibilityPopover(ev.currentTarget);
-    }, null, "Filtrar por estado de ejecución o crear nuevos estados");
-    cSt.style.fontWeight = "600";
-
-    // S17: el código de poste trae mucha información asociada; acá se elige cuál se
-    // revela en la tabla. Un solo chip por categoría, el mismo patrón de la app.
-    const hiddenColCount = TABLE_COLUMNS.filter(c => state.hiddenColumns.has(c.id)).length;
-    const cCols = makeChip(
-      "Columnas ▾",
-      hiddenColCount > 0,
-      (ev) => { openColumnsVisibilityPopover(ev.currentTarget); },
-      null,
-      "Mostrar u ocultar columnas de la tabla"
-    );
-    cCols.style.fontWeight = "600";
-
-    // R11 — un solo botón Precargar/Pausar con contador de postes; sólo con proyecto cargado.
-    if (state.points.some((f) => getPointCode(f))) {
-      const running = prefetch.running && !prefetch.paused;
-      const total = networkCache.list.length;
-      const label = (running ? "Pausar" : "Precargar") + (total || prefetch.saved ? ` (${total}${prefetch.saved ? ` +${prefetch.saved}` : ""})` : "");
-      makeChip(label, running, () => onPrefetchClick(false), null,
-        prefetch.error || prefetchProgressText() || "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas");
-      if (!prefetch.running) {
-        makeChip("Mapear todos los postes", false, () => {
-          if (w.confirm("Busca todos los postes de GNAT (solo código y coordenada) en segundo plano, de a una consulta y cediendo ante lo que hagas. No reconstruye conexiones, tramos ni aperturas: eso es aparte. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
-        }, null, `Busca los postes con código F0-F9 y FA-FZ (sin conexiones ni aperturas). Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}${prefetch.stats?.phase ? ` · ${prefetchProgressText()}` : ""}`);
-      }
-    }
+    // (d) Columnas: ícono del encabezado de la tabla; sólo cambia el rótulo con la cantidad de ocultas.
+    const hiddenColCount = TABLE_COLUMNS.filter((c) => state.hiddenColumns.has(c.id)).length;
+    labelBtn(btnColumns, hiddenColCount > 0 ? `Columnas: mostrar u ocultar columnas de la tabla (${hiddenColCount} ocultas)` : "Columnas: mostrar u ocultar columnas de la tabla");
   }
 
   // S20: la selección es siempre un subconjunto de lo visible, igual que en Excel: una
@@ -3397,10 +3428,14 @@
       searchMissingNote.classList.add("hidden");
     }
     const hasFilter = state.columnFilters.has("tipo") || state.columnFilters.has("zona") || Boolean(state.search.trim());
-    const mtLbl = state.selected.size > 0
-      ? `Red MT (${state.selected.size})`
-      : (hasFilter && visible.length > 0 ? `Red MT (${visible.length})` : "Red MT");
-    setBtn(btnRedMt, "zap", mtLbl, 14, true);
+    // El número cuenta PUNTOS (postes y aperturas de la tabla) sobre los que actuaría el análisis: los
+    // seleccionados o, sin selección y con filtro, los visibles. Se dice cuál de los dos es.
+    const mtScope = state.selected.size > 0
+      ? `${state.selected.size} seleccionado${state.selected.size === 1 ? "" : "s"}`
+      : (hasFilter && visible.length > 0 ? `${visible.length} visible${visible.length === 1 ? "" : "s"}` : "");
+    setBtn(btnAnalysisMt, "zap", mtScope ? `Análisis MT · ${mtScope}` : "Análisis MT", 14, true);
+    labelBtn(btnAnalysisMt, `Análisis MT${mtScope ? ` (${mtScope})` : ""}: analizar la red MT, sincronizar con GNAT o limpiar tramos`);
+    fitTopbar();
     const multiSup = isMultiSupActive();
     const focusedFeat = state.points[state.focused];
     const linkedPeerSet = new Set(
@@ -3923,7 +3958,8 @@
   }
 
   function refreshAll() {
-    renderFilterChips();
+    renderFilterControls();
+    renderCatalogBlock();
     renderTable();
     scheduleTableViewRefresh();
     rebuildOverlayLayers();
@@ -4390,8 +4426,9 @@
       const n = reviewRows().length;
       if (n === reviewBadgeCount) return;
       reviewBadgeCount = n;
-      setBtn(btnReview, "alert", `Por revisar (${n})`, 14);
+      setReviewBtn(n);
       btnReview.style.color = n ? "#B45309" : "";
+      fitTopbar();
     } catch (_) { /* aún no está todo inicializado */ }
   }
 
@@ -5228,7 +5265,7 @@
           b.checked = allCb.checked;
         }
         markDirty();
-        renderFilterChips();
+        renderFilterControls();
         rebuildOverlayLayers();
       };
       el("span", "pop-title", "Área y puntos por zona", topRow).style.padding = "0";
@@ -5267,7 +5304,7 @@
           if (on) state.hiddenZoneAreas.delete(id);
           else state.hiddenZoneAreas.add(id);
           markDirty();
-          renderFilterChips();
+          renderFilterControls();
           rebuildOverlayLayers();
         });
         cbArea.dataset.zoneArea = id;
@@ -5634,10 +5671,11 @@
     });
   };
 
-  btnZonas.onclick = () => {
-    const r = btnZonas.getBoundingClientRect();
+  // R25·S8 — el administrador de zonas y polígonos ya no es un botón de la barra: vive en Vista ▸ «Polígonos de zona».
+  const openZonePolygons = () => {
+    const r = btnVista.getBoundingClientRect();
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
-      el("div", "pop-title", "Zonas y Polígonos (D · T · F)", pop);
+      el("div", "pop-title", "Polígonos de zona (D · T · F)", pop);
       for (const z of state.zones.values()) {
         const row = el("div", "inline-input-row", null, pop);
         const colorBtn = el("button", "swatch", "", row);
@@ -5658,7 +5696,7 @@
         if (isHidden) bEye.style.opacity = "0.55";
         bEye.onclick = () => {
           setZoneVisible(z.id, !isZoneVisible(z.id));
-          markDirty(); refreshAll(); btnZonas.click();
+          markDirty(); refreshAll(); openZonePolygons();
         };
 
         const nameInp = el("input", "", null, row);
@@ -5686,7 +5724,7 @@
           setBtn(bDelZ, "trash", "", 13);
           labelBtn(bDelZ, `Eliminar zona "${z.id}"`);
           bDelZ.style.color = "var(--danger)";
-          bDelZ.onclick = () => { deleteZone(z.id); btnZonas.click(); };
+          bDelZ.onclick = () => { deleteZone(z.id); openZonePolygons(); };
         } else {
           const locked = el("span", "", "base", row);
           locked.title = "Zona base D/T/F: no se elimina, se oculta con el botón de visibilidad";
@@ -5700,7 +5738,7 @@
       const inpNew = el("input", "", null, newRow);
       inpNew.placeholder = "Nueva zona (ej. V2, Tramo 2)...";
       const bAdd = el("button", "btn-primary", "+ Crear", newRow);
-      bAdd.onclick = () => { if (!inpNew.value.trim()) return; createZone(inpNew.value.trim()); btnZonas.click(); };
+      bAdd.onclick = () => { if (!inpNew.value.trim()) return; createZone(inpNew.value.trim()); openZonePolygons(); };
 
       el("div", "pop-sep", null, pop);
       addMenuBtn(pop, "zap", "Autogenerar polígonos desde puntos", () => {
@@ -5895,10 +5933,10 @@
         { kind: "check", label: "Línea secuencial de ruta (1→2→3)", active: state.showRoute, pick: () => { state.showRoute = !state.showRoute; rebuildOverlayLayers(); closePopover(); } },
         { kind: "check", label: "Rayos a aperturas vinculadas", active: state.showLinks, pick: () => { state.showLinks = !state.showLinks; rebuildOverlayLayers(); closePopover(); } }
       ] },
-      { label: "Zonas", items: [
-        { kind: "check", label: "Polígonos de zonas (D / T / F)", active: state.showHulls, pick: () => { state.showHulls = !state.showHulls; rebuildOverlayLayers(); closePopover(); } },
+      { label: "Polígonos de zona", items: [
+        { kind: "check", label: "Mostrar polígonos en el mapa (D / T / F)", active: state.showHulls, pick: () => { state.showHulls = !state.showHulls; rebuildOverlayLayers(); closePopover(); } },
         { kind: "sep" },
-        { label: "Colores y área por zona…", pick: () => { closePopover(); popoverAnchor = btnZonas; btnZonas.click(); } }
+        { label: "Administrar zonas y polígonos…", pick: () => { closePopover(); popoverAnchor = btnVista; openZonePolygons(); } }
       ] },
       { label: "Base", items: [
         { kind: "radio", label: "Detalle WMTS original", active: state.mtbtDetail === 0, pick: () => { setMtBtDetail(0); closePopover(); } },
@@ -5911,12 +5949,12 @@
     ]);
   };
 
-  btnRedMt.onclick = () => {
-    const r = btnRedMt.getBoundingClientRect();
+  btnAnalysisMt.onclick = () => {
+    const r = btnAnalysisMt.getBoundingClientRect();
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       const selCount = state.selected.size;
       const scopeTxt = selCount > 0 ? `${selCount} seleccionados` : "vista / proyecto actual";
-      el("div", "pop-title", "Operaciones de Red MT", pop);
+      el("div", "pop-title", "Operaciones de Análisis MT", pop);
       addMenuBtn(pop, "zap", `Analizar tramos, aperturas y remates (${scopeTxt})`, () => { closePopover(); runMtNetworkDiscovery(); });
       addMenuBtn(pop, "refresh", selCount > 0 ? `Sincronizar ${selCount} seleccionados con GNAT` : "Sincronizar todos los puntos con GNAT", () => {
         closePopover();
@@ -7529,34 +7567,76 @@
     };
   }
 
-  function renderSyncQueueBar() {
+  // R25·S7 — un solo bloque colapsable «Catálogo GNAT» reúne lo que antes eran la franja «GNAT · n/m» y las
+  // píldoras Precargar / Mapear todos: dos tareas de fondo (sincronizar los puntos con GNAT y precargar el
+  // catálogo de postes), cada una con su progreso y sus botones rotulados. Colapsado por defecto: sólo el estado.
+  // La conducta de precarga, pausa y cancelación es la misma de siempre (onPrefetchClick, cancelDrain).
+  function renderCatalogBlock() {
     const q = state.syncQueue;
-    if (!q.running && !q.paused) {
-      syncQueueBar.classList.add("hidden");
+    const syncActive = q.running || q.paused;
+    const hasCodes = state.points.some((f) => getPointCode(f));
+    if (!hasCodes && !syncActive && !prefetch.running) {
+      catalogBlock.classList.add("hidden");
       return;
     }
-    syncQueueBar.classList.remove("hidden");
-    syncQueueBar.replaceChildren();
-    const statusTxt = q.paused
-      ? `GNAT en pausa · ${q.done}/${q.total}`
-      : `GNAT · ${q.done}/${q.total}`;
-    el("span", "", statusTxt, syncQueueBar).style.fontWeight = "600";
-    const btns = el("div", "", null, syncQueueBar);
-    btns.style.cssText = "display:flex;gap:4px;flex-shrink:0;";
-    const bPause = el("button", "", q.paused ? "▶" : "⏸", btns);
-    labelBtn(bPause, q.paused ? "Reanudar sincronización" : "Pausar sincronización");
-    bPause.onclick = () => {
-      q.paused = !q.paused;
-      renderSyncQueueBar();
-      if (canStartDrain(q)) drainGnatSyncQueue();
+    catalogBlock.classList.remove("hidden");
+    catalogBlock.replaceChildren();
+    const total = networkCache.list.length;
+    const counts = `${total} postes en caché${prefetch.saved ? ` (+${prefetch.saved} esta corrida)` : ""}`;
+    const pfState = prefetch.running ? (prefetch.paused ? "Precarga en pausa" : "Precargando") : "";
+    const status = syncActive
+      ? `${q.paused ? "Sincronización en pausa" : "Sincronizando"} · ${q.done}/${q.total}`
+      : prefetch.error ? `Error de precarga: ${prefetch.error}` : (pfState ? `${pfState} · ${counts}` : counts);
+
+    const head = el("button", "catalog-head", null, catalogBlock);
+    head.setAttribute("aria-expanded", catalogOpen ? "true" : "false");
+    head.title = "Catálogo GNAT: precarga de postes y sincronización con GNAT";
+    el("span", "catalog-title", "Catálogo GNAT", head);
+    el("span", "catalog-status", status, head);
+    el("span", "catalog-chev", catalogOpen ? "▴" : "▾", head);
+    if (syncActive || prefetch.running) {
+      const bar = el("div", "catalog-bar" + (syncActive ? "" : " indet"), null, catalogBlock);
+      const fill = el("div", "catalog-bar-fill", null, bar);
+      if (syncActive) fill.style.width = `${q.total ? Math.round((q.done / q.total) * 100) : 0}%`;
+    }
+    head.onclick = () => { catalogOpen = !catalogOpen; renderCatalogBlock(); };
+    if (!catalogOpen) return;
+
+    const body = el("div", "catalog-body", null, catalogBlock);
+    const btn = (text, hint, onClick, parent, disabled = false) => {
+      const b = el("button", "catalog-btn", text, parent);
+      labelBtn(b, hint);
+      b.disabled = disabled;
+      b.onclick = onClick;
+      return b;
     };
-    const bCancel = el("button", "", "×", btns);
-    labelBtn(bCancel, "Cancelar sincronización");
-    bCancel.onclick = () => {
-      cancelDrain(q);
-      renderSyncQueueBar();
-      renderTable();
-    };
+    el("div", "catalog-stats", counts, body);
+    if (prefetchProgressText()) el("div", "catalog-stats", prefetchProgressText(), body);
+    if (prefetch.error) el("div", "catalog-stats catalog-err", prefetch.error, body);
+    const acts = el("div", "catalog-actions", null, body);
+    if (!prefetch.running) {
+      btn("Precargar", "Precarga en segundo plano los postes del vecindario del proyecto; cede ante tus consultas", () => onPrefetchClick(false), acts, !hasCodes);
+      btn("Mapear todos", `Busca los postes con código F0-F9 y FA-FZ (sin conexiones ni aperturas). Reanudable. Prefijos cerrados: ${prefetch.closed ?? "?"}${prefetch.stats?.phase ? ` · ${prefetchProgressText()}` : ""}`, () => {
+        if (w.confirm("Busca todos los postes de GNAT (solo código y coordenada) en segundo plano, de a una consulta y cediendo ante lo que hagas. No reconstruye conexiones, tramos ni aperturas: eso es aparte. Puede tardar horas. Lo avanzado se guarda: si lo pausás o cerrás el navegador, al volver a pulsar continúa donde quedó. ¿Empezar?")) onPrefetchClick(true);
+      }, acts, !hasCodes);
+    } else {
+      btn(prefetch.paused ? "Reanudar" : "Pausar", prefetch.paused ? "Reanudar la precarga del catálogo" : "Pausar la precarga del catálogo", () => onPrefetchClick(false), acts);
+      btn("Cancelar", "Cancelar la precarga del catálogo (lo avanzado queda guardado)", () => { getPrefetchCore().stop(); renderCatalogBlock(); }, acts);
+    }
+    if (syncActive) {
+      el("div", "catalog-stats", `Sincronización de puntos con GNAT: ${q.done}/${q.total}`, body);
+      const sacts = el("div", "catalog-actions", null, body);
+      btn(q.paused ? "Reanudar" : "Pausar", q.paused ? "Reanudar sincronización" : "Pausar sincronización", () => {
+        q.paused = !q.paused;
+        renderCatalogBlock();
+        if (canStartDrain(q)) drainGnatSyncQueue();
+      }, sacts);
+      btn("Cancelar", "Cancelar sincronización", () => {
+        cancelDrain(q);
+        renderCatalogBlock();
+        renderTable();
+      }, sacts);
+    }
   }
 
   // S15: el código de poste y el código de S/E son dos nombres igual de válidos del
@@ -7803,7 +7883,7 @@
   async function drainGnatSyncQueue() {
     const q = state.syncQueue;
     if (!claimDrain(q)) return;
-    renderSyncQueueBar();
+    renderCatalogBlock();
 
     const touchedZones = new Set();
     const batchId = HIST.batchId({ kind: "sync" }); // un lote por corrida del drain
@@ -7811,7 +7891,7 @@
       const f = q.items.shift();
       if (!f || f.get("syncStatus") === "cancelled") {
         q.done++;
-        renderSyncQueueBar();
+        renderCatalogBlock();
         continue;
       }
       try {
@@ -7825,7 +7905,7 @@
       }
       q.done++;
       try {
-        renderSyncQueueBar();
+        renderCatalogBlock();
         renderTable();
         rebuildOverlayLayers();
       } catch (err) {
@@ -7850,7 +7930,7 @@
       rebuildOverlayLayers();
       markDirty();
     }
-    renderSyncQueueBar();
+    renderCatalogBlock();
   }
 
   function enqueueGnatMetadataSync(feats, force = false) {
@@ -7870,7 +7950,7 @@
       q.total = q.items.length;
       drainGnatSyncQueue();
     } else {
-      renderSyncQueueBar();
+      renderCatalogBlock();
       renderTable();
     }
   }

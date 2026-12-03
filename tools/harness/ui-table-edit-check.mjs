@@ -157,7 +157,7 @@ try {
   // ---------------------------------------------------------------- helpers de edición (entrada REAL)
   await ev(`${PRE} doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'v', bubbles: true, cancelable: true })); await wait(1200); return 1;`);
   // El menú «Archivo» del pegado queda abierto y tapa la tabla; se muestran las columnas bloqueadas (Columnas ▾) y se lo cierra con un clic real fuera.
-  await ev(`${PRE} const chip = [...sh.querySelectorAll('.chip')].find((c) => /^Columnas/.test(c.textContent.trim())); if (!chip) return { error: 'sin chip Columnas' }; chip.click(); await wait(400);
+  await ev(`${PRE} const chip = sh.querySelector('button[aria-label^="Columnas"]'); if (!chip) return { error: 'sin botón Columnas' }; chip.click(); await wait(400);
     for (const id of ['estado', 'dist', 'coci']) { const cb = sh.querySelector('#col-cb-' + id); if (cb && !cb.checked) cb.click(); await wait(150); } return 1;`);
   const titlePt = await ev(`${PRE} const b = rectOf(sh.querySelector('.tv-title')); return { x: b.x + b.w / 2, y: b.y + b.h / 2 };`);
   await click(titlePt);

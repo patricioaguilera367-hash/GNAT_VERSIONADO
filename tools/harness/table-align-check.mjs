@@ -227,7 +227,7 @@ const vistaSrc = vistaAt < 0 ? '' : appSrc.slice(vistaAt, vistaAt + 6500);
 const groupOrder = [
   'label: "Aspecto del punto"',
   'label: "Red"',
-  'label: "Zonas"',
+  'label: "Polígonos de zona"', // R25b·S8: el grupo «Zonas» de Vista pasó a llamarse «Polígonos de zona»
   'label: "Base"'
 ].map(n => vistaSrc.indexOf(n));
 check(
@@ -301,8 +301,9 @@ check(
 
 check(
   'S21: abrir otro panel desde la cascada deja el ancla en el botón destino',
-  !/closePopover\(\); btnZonas\.click\(\);/.test(appSrc)
-    && /popoverAnchor = btnZonas; btnZonas\.click\(\);/.test(appSrc),
+  // R25b·S8: el botón «Zonas» de la barra ya no existe; la ancla es Vista y el panel se abre con openZonePolygons().
+  !/closePopover\(\); openZonePolygons\(\);/.test(appSrc)
+    && /popoverAnchor = btnVista; openZonePolygons\(\);/.test(appSrc),
   'el panel abierto queda anclado a un nodo desprendido y el próximo clic reabre en vez de cerrar'
 );
 
@@ -331,7 +332,7 @@ check(
 );
 check(
   'S22: los chips se resumen desde el mismo estado',
-  /for \(const \[colId, filter\] of state\.columnFilters\)/.test(appSrc),
+  /buildFilterTokens\(\{\s*columnFilters: state\.columnFilters/.test(appSrc), // R25b·S6: las fichas se derivan del mismo mapa vía buildFilterTokens
   'los chips no leen state.columnFilters'
 );
 check(

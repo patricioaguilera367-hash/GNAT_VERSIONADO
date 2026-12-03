@@ -251,7 +251,7 @@ try {
   let idle = false;
   for (let i = 0; i < 90 && !idle; i += 1) {
     await sleep(1000);
-    idle = await ev(`${PRE} const q = sh.querySelector('.sync-queue-bar'); return !q || q.classList.contains('hidden');`);
+    idle = await ev(`${PRE} const q = sh.querySelector('.catalog-status'); return !q || !/Sincroniz/.test(q.textContent);`);
   }
   await sleep(1500);
   measured.paste2000Ms = Date.now() - t0;

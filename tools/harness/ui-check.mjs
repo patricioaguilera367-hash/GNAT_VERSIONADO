@@ -50,7 +50,8 @@ if (!host.shadowRoot) return { ok: false, error: 'host sin shadowRoot' };
 const sh = host.shadowRoot;
 if (!sh.querySelector('.topbar')) return { ok: false, error: 'sin topbar', hijos: sh.childNodes.length };
 
-const chips = [...sh.querySelectorAll('button.chip')];
+// R25b: los chips se separaron por rol; los desplegables de filtro (Supervisor, Zonas, Estados) viven en .filter-dd.
+const chips = [...sh.querySelectorAll('.filter-dd button')];
 const labels = chips.map((c) => (c.textContent || '').trim());
 const zona = chips.find((c) => /zonas/i.test(c.textContent || ''));
 const sup = chips.find((c) => /supervisor/i.test(c.textContent || ''));

@@ -92,7 +92,7 @@ const gripClear = (label) => {
   sh.querySelectorAll('.popover').forEach((pop) => pop.remove()); sh.querySelectorAll('.legend').forEach((l) => l.classList.add('hidden')); /* la leyenda del mapa puede caer bajo el cajón en una ventana diminuta */
   const g = sh.querySelector('.table-grip'); const gr = g.getBoundingClientRect();
   const wrap = sh.querySelector('.table-wrap').getBoundingClientRect();
-  const bars = [...sh.querySelectorAll('.ctx-bar, .sync-queue-bar')].filter((b) => getComputedStyle(b).display !== 'none');
+  const bars = [...sh.querySelectorAll('.ctx-bar, .catalog-block')].filter((b) => getComputedStyle(b).display !== 'none');
   const top = sh.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2);
   step(label + ': la esquina está en el vértice inferior izquierdo de la tabla (la barra de desplazamiento arranca a su derecha)', Math.abs(gr.x - wrap.x) <= 4 && Math.abs((wrap.y + wrap.height) - (gr.y + gr.height)) <= 4, JSON.stringify({ grip: [gr.x, gr.y, gr.width, gr.height], wrap: [wrap.x, wrap.y, wrap.width, wrap.height] }));
   step(label + ': la esquina no toca las barras de acciones visibles (' + bars.length + ')', bars.every((b) => !inter(gr, b.getBoundingClientRect())), String(bars.length));

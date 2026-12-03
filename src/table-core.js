@@ -223,5 +223,42 @@
     return { action: 'center', save: shouldSaveView(viewReturn, idx) };
   };
 
-  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH, decideLocate, shouldSaveView };
+  // R25·S6 — el alcance (Todos | Postes | Aperturas) y las fichas de filtros activos se DERIVAN del estado
+  // que ya filtra (columnFilters["tipo"], columnFilters, búsqueda, áreas de zona ocultas); no son un modelo
+  // de filtro nuevo. Puras y únicas dueñas: la interfaz sólo las dibuja y escribe de vuelta el mismo estado.
+  const SCOPE_KEYS = { postes: "punto", aperturas: "apertura" };
+  const scopeOf = (tipo) => {
+    const p = Boolean(tipo && tipo.has("punto"));
+    const a = Boolean(tipo && tipo.has("apertura"));
+    return p && a ? "mixto" : p ? "postes" : a ? "aperturas" : "todos";
+  };
+  // Reemplaza el alcance conservando Remates (que se combina). Devuelve null cuando no queda nada que filtrar.
+  const setScope = (tipo, scope) => {
+    const next = new Set(tipo || []);
+    next.delete("punto");
+    next.delete("apertura");
+    if (SCOPE_KEYS[scope]) next.add(SCOPE_KEYS[scope]);
+    return next.size ? next : null;
+  };
+  const TOKEN_MAX_VALUES = 3;
+  const buildFilterTokens = ({ columnFilters, search, hiddenZoneAreas, columnLabel, valueLabel }) => {
+    const tokens = [];
+    for (const [colId, filter] of columnFilters) {
+      if (!filter) continue;
+      // El alcance puro ya se ve en el segmentado: una ficha más sería la misma información dos veces.
+      if (colId === "tipo" && scopeOf(filter) !== "mixto" && !filter.has("remate")) continue;
+      // valueLabel devuelve "" para un valor que ningún punto tiene (p. ej. «sin estado» cuando todos tienen estado): no se nombra.
+      const names = [...filter].map((k) => valueLabel(colId, k)).filter(Boolean);
+      if (names.length === 0) names.push("(ninguno)");
+      const shown = names.slice(0, TOKEN_MAX_VALUES).join(", ");
+      const extra = names.length > TOKEN_MAX_VALUES ? ` +${names.length - TOKEN_MAX_VALUES}` : "";
+      tokens.push({ id: "col:" + colId, kind: "column", colId, label: `${columnLabel(colId)}: ${shown}${extra}` });
+    }
+    const q = String(search || "").trim();
+    if (q) tokens.push({ id: "search", kind: "search", colId: "", label: `Búsqueda: ${q.length > 24 ? q.slice(0, 24) + "…" : q}` });
+    if (hiddenZoneAreas > 0) tokens.push({ id: "areas", kind: "areas", colId: "", label: `Áreas de zona ocultas: ${hiddenZoneAreas}` });
+    return tokens;
+  };
+
+  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH, decideLocate, shouldSaveView, scopeOf, setScope, buildFilterTokens };
 })();
