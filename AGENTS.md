@@ -94,8 +94,10 @@ cambio deje el sistema más coherente, no sólo la tarea cumplida.
   el único lugar donde vive la regla y se retira lo anterior, en vez de acumular excepciones.
 - **Limpieza en cada pasada.** Al tocar un archivo o construir, lo muerto que se detecte (código sin
   usar, comentarios obsoletos, builds viejos) se quita o se anota; no se arrastra.
-- **Versiones viejas no se acumulan** ni en disco ni en contexto: en `build-versions/` se conservan
-  la versión actual y la anterior; el resto se borra tras un build verde. No se relee lo viejo.
+- **Un build no se borra hasta estar publicado.** Los builds de `build-versions/` se quedan locales
+  hasta que su versión esté tageada, commiteada y pusheada; recién entonces se limpian los viejos
+  (se conservan el actual y el anterior). Nunca se borra uno por decisión propia del agente.
+  Las versiones viejas no se releen en el contexto.
 
 ## Versiones y publicación
 
