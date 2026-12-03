@@ -69,12 +69,14 @@ const buildPicker = (allowReset) => {
   let root = null;
   const showPopoverAt = (x, y, builder) => { root = makeEl("div", "popover"); builder(root); };
   const factory = new Function(
-    "el", "showPopoverAt", "closePopover", "state", "HIGH_CONTRAST_PALETTE", "isHex", "rememberRecentColor",
+    "el", "showPopoverAt", "closePopover", "state", "HIGH_CONTRAST_PALETTE", "isHex", "rememberRecentColor", "labelBtn",
     `let popoverAnchor = null; return function openColorPickerPopover(anchorEl, currentColor, onPick, anchorAbove = false, allowReset = false) ${pickerBody};`
   );
   const open = factory(
     makeEl, showPopoverAt, () => { closed++; }, { recentColors: [] }, ["#111111", "#222222"],
-    (v) => /^#[0-9a-fA-F]{6}$/.test(String(v)), () => {}
+    (v) => /^#[0-9a-fA-F]{6}$/.test(String(v)), () => {},
+    // R25·S5: los swatches se rotulan con labelBtn (dueño: app.js); acá se inyecta con su mismo contrato (title + aria-label).
+    (b, t) => { b.title = t; b.setAttribute("aria-label", t); return b; }
   );
   open({ getBoundingClientRect: () => ({ left: 0, right: 0, top: 0 }) }, "#00C853", (c, live) => picked.push([c, !!live]), false, allowReset);
   return { root, picked, closed: () => closed };

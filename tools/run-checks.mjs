@@ -59,7 +59,8 @@ const SUITES = [
   { name: "legend", cmd: ["tools/harness/legend-check.mjs", "."] },
   { name: "table view", cmd: ["tools/harness/table-view-check.mjs", "."] },
   { name: "table edit", cmd: ["tools/harness/table-edit-check.mjs", "."] },
-  { name: "table paste", cmd: ["tools/harness/table-paste-check.mjs", "."] }
+  { name: "table paste", cmd: ["tools/harness/table-paste-check.mjs", "."] },
+  { name: "ui polish", cmd: ["tools/harness/ui-polish-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {

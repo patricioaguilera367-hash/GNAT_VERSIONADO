@@ -84,6 +84,8 @@
   } = CAT;
   const iconHtml = (name, size = 14) => ICONS.svg(name, size);
   const setBtn = (btn, iconName, label = "", size = 14, chev = false) => ICONS.setIconBtn(doc, btn, iconName, label, size, chev);
+  // R25·S5 — un solo dueño del rotulado de un botón sólo de ícono: title (tooltip) y aria-label (lector de pantalla) siempre juntos.
+  const labelBtn = (btn, text) => { btn.title = text; btn.setAttribute("aria-label", text); return btn; };
   // R7 (ARCH-03) — el ancho del cajón (panel) tiene un solo dueño: se declara en
   // src/styles.js y se expone como window.__PANEL_WIDTH. Acá sólo se deriva; el CSS
   // del cajón y estos offsets ya no pueden quedar desincronizados.
@@ -1409,10 +1411,10 @@
   btnReview.title = "Por revisar: discrepancias de coordenada y de campos entre tus datos y GNAT";
   const btnCollapse = el("button", "btn-outline icon-btn", "", topRight);
   setBtn(btnCollapse, "minus", "", 14);
-  btnCollapse.setAttribute("aria-label", "Minimizar panel");
+  labelBtn(btnCollapse, "Minimizar panel");
   const btnClose = el("button", "btn-outline icon-btn", "", topRight);
   setBtn(btnClose, "x", "", 14);
-  btnClose.setAttribute("aria-label", "Cerrar Centrality Local");
+  labelBtn(btnClose, "Cerrar Centrality Local");
 
   // DOCK INFERIOR
   const dock = el("div", "dock");
@@ -1460,11 +1462,13 @@
   const btnPrev = el("button", "", "◀", stepper);
   const stepLabel = el("span", "", "0/0", stepper);
   const btnNext = el("button", "", "▶", stepper);
+  labelBtn(btnPrev, "Punto anterior");
+  labelBtn(btnNext, "Punto siguiente");
   // R21·C2 — la vista compacta (N° y Código) se activa desde un control visible; antes sólo
   // se alcanzaba con un doble clic sobre una esquina que nadie veía.
   const btnCompact = el("button", "icon-btn", "", searchRow);
   btnCompact.innerHTML = iconHtml("table", 14);
-  btnCompact.title = "Vista compacta (N° y Código)";
+  labelBtn(btnCompact, "Vista compacta (N° y Código)");
   btnCompact.setAttribute("aria-pressed", "false");
 
   const searchMissingNote = el("div", "search-missing-note hidden", null, drawerHead);
@@ -1554,6 +1558,7 @@
   legend = el("div", "legend hidden");
   const modalBackdrop = el("div", "modal-backdrop hidden");
   const fab = el("button", "fab hidden", "☰");
+  labelBtn(fab, "Mostrar el panel");
 
   const hiddenFileInput = el("input", "", null, root);
   hiddenFileInput.type = "file";
@@ -1572,11 +1577,17 @@
   }
 
   let toastTimer = null;
-  function showToast(msg, isError = false) {
+  function showToast(msg, isError = false, action = null) {
     toastEl.textContent = msg;
     toastEl.className = "toast show" + (isError ? " err" : "");
+    if (action) {
+      // R25·S3 — el aviso puede ofrecer una acción (hoy «Deshacer»); pulsarla la corre una vez y cierra el aviso.
+      const bAct = el("button", "toast-action", action.label, toastEl);
+      bAct.type = "button";
+      bAct.onclick = () => { w.clearTimeout(toastTimer); toastEl.classList.remove("show"); action.run(); };
+    }
     w.clearTimeout(toastTimer);
-    toastTimer = w.setTimeout(() => toastEl.classList.remove("show"), 3600);
+    toastTimer = w.setTimeout(() => toastEl.classList.remove("show"), action ? 7000 : 3600);
   }
 
   var activePopoverPos = null;
@@ -3379,7 +3390,7 @@
       const shown = state.lastSearchMissing.slice(0, 6).join(", ") + (state.lastSearchMissing.length > 6 ? ` (+${state.lastSearchMissing.length - 6})` : "");
       el("span", "", `No encontrados (${state.lastSearchMissing.length}): ${shown}`, searchMissingNote);
       const bClr = el("button", "sync-cancel", "×", searchMissingNote);
-      bClr.title = "Limpiar búsqueda";
+      labelBtn(bClr, "Limpiar búsqueda");
       bClr.onclick = () => { searchInput.value = ""; state.search = ""; state.lastSearchMissing = []; refreshAll(); };
     } else {
       searchMissingNote.replaceChildren();
@@ -3445,7 +3456,7 @@
       // con clic derecho. La flecha de orden sigue igual; ésta sólo abre el filtro.
       const bFilter = el("button", "col-filter" + (state.columnFilters.has(col.id) ? " on" : ""), state.columnFilters.has(col.id) ? "▼" : "▾", th);
       bFilter.type = "button";
-      bFilter.title = "Filtrar por esta columna (clic derecho también)";
+      labelBtn(bFilter, "Filtrar por esta columna (clic derecho también)");
       // S22: el filtro activo se ve en el encabezado, no sólo en el chip. La celda se
       // tiñe y la flecha se rellena: el chip puede desaparecer y el estado sigue visible.
       if (state.columnFilters.has(col.id)) {
@@ -3887,22 +3898,27 @@
     ctxBar.classList.remove("hidden");
     el("span", "", `${state.selected.size} sel.`, ctxBar).style.fontWeight = "700";
 
-    const btnZone = el("button", "ctx-accent", "Zonas ▾", ctxBar);
+    const btnZone = el("button", "", "", ctxBar);
+    setBtn(btnZone, "layers", "Asignar zona", 12, true);
     btnZone.onclick = (ev) => openAssignZonePopover(ev.currentTarget);
 
-    const btnSt = el("button", "", "Estado ▾", ctxBar);
+    const btnSt = el("button", "", "", ctxBar);
+    setBtn(btnSt, "flag", "Estado", 12, true);
     btnSt.onclick = (ev) => openAssignStatusPopover(ev.currentTarget);
 
-    const btnLink = el("button", "", "Vincular ✕", ctxBar);
+    const btnLink = el("button", "", "", ctxBar);
+    setBtn(btnLink, "link", "Vincular apertura", 12);
     btnLink.onclick = () => startLinkOpeningMode(selectedVisibleIndices());
 
-    const btnMore = el("button", "", "Más ▾", ctxBar);
+    const btnMore = el("button", "", "", ctxBar);
+    setBtn(btnMore, "", "Más", 12, true);
     btnMore.onclick = (ev) => {
       const r = ev.currentTarget.getBoundingClientRect();
       openSelectionMorePopover(r.left, r.top - 8);
     };
 
-    const btnClear = el("button", "", "×", ctxBar);
+    const btnClear = el("button", "", "", ctxBar);
+    setBtn(btnClear, "x", "Limpiar selección", 12);
     btnClear.onclick = () => { state.selected.clear(); refreshAll(); };
   }
 
@@ -4912,7 +4928,7 @@
     ensureVectorLayer();
     markDirty();
     refreshAll();
-    showToast(`Eliminados ${indices.length} elemento(s).`);
+    showToast(`Eliminados ${indices.length} elemento(s).`, false, { label: "Deshacer", run: performUndo });
   }
 
   function createZone(name, color) {
@@ -5465,24 +5481,20 @@
   function openContextMenu(x, y, idx) {
     showPopoverAt(x, y, (pop) => {
       const f = state.points[idx];
-      el("div", "pop-title", `${f.get("rolPT") || f.get("numero")} · ${getPointCode(f)}`, pop);
-      const bCenter = el("button", "pop-item", "🎯 Centrar en mapa", pop);
-      bCenter.onclick = () => { closePopover(); navigateTo(idx); };
+      // R25·S2 — frecuentes → secundarias → destructiva al final y separada. Cuando el punto pulsado es parte de
+      // una selección múltiple, las acciones de lote (estado, zona, color, borrar) se aplican al conjunto marcado
+      // y la cabecera lo dice; las demás actúan sólo sobre este punto y lo rotulan.
+      const checked = selectedVisibleIndices();
+      const multi = checked.length > 1 && checked.includes(idx);
+      const only = multi ? " · solo este punto" : "";
+      el("div", "pop-title", getPointCode(f), pop);
+      if (multi) el("div", "pop-title", `Aplica a ${checked.length} seleccionados`, pop).style.cssText = "text-transform:none;color:var(--accent);padding-top:0;";
 
-      const bEdit = el("button", "pop-item", "📋 Detalles / Propiedades y observaciones...", pop);
-      bEdit.onclick = () => { closePopover(); openEditPointModal(idx); };
-
-      const bHistory = el("button", "pop-item", "🕘 Historial de este punto", pop);
-      bHistory.onclick = () => { closePopover(); openHistoryPanel({ pointId: String(f.get("id")), pointCode: getPointCode(f) }); };
-
-      const bSt = el("button", "pop-item", "🚦 Cambiar estado ▾", pop);
-      bSt.onclick = () => openAssignStatusPopover(bSt);
-
-      const bSyncOne = el("button", "pop-item", "🔄 Sincronizar / verificar en GNAT", pop);
-      bSyncOne.onclick = () => { closePopover(); enqueueGnatMetadataSync([f], true); };
-
-      const bToggleType = el("button", "pop-item", f.get("tipo") === "APERTURA" ? "🔄 Convertir en Poste normal" : "✕ Marcar como Apertura (✕)", pop);
-      bToggleType.onclick = () => {
+      addMenuBtn(pop, "note", `Detalles${only}`, () => { closePopover(); openEditPointModal(idx); });
+      const bSt = addMenuBtn(pop, "flag", "Estado ▸", () => openAssignStatusPopover(bSt));
+      const bZone = addMenuBtn(pop, "layers", "Zona ▸", () => openAssignZonePopover(bZone));
+      const isOpening = f.get("tipo") === "APERTURA";
+      addMenuBtn(pop, "toggle", (isOpening ? "Convertir en poste normal" : "Marcar como apertura") + only, () => {
         closePopover();
         const hist = beginHistory([f], ["tipo"]);
         f.set("tipo", f.get("tipo") === "APERTURA" ? "PUNTO" : "APERTURA");
@@ -5490,18 +5502,15 @@
         styleCache = new WeakMap();
         markDirty();
         refreshAll();
-      };
-
-      const bZone = el("button", "pop-item", "🏷 Asignar a Zona (D / T / F) ▾", pop);
-      bZone.onclick = () => openAssignZonePopover(bZone);
-
-      const bColor = el("button", "pop-item", "🎨 Color de referencia ▾", pop);
-      bColor.onclick = () => openColorPickerPopover(bColor, getPointColor(f), (c, live) => assignColorWithHistory(selectedVisibleIndices(), c, live), false, true);
+      });
 
       el("div", "pop-sep", null, pop);
-      const bDel = el("button", "pop-item", "🗑 Eliminar", pop);
-      bDel.style.color = "var(--danger)";
-      bDel.onclick = () => { closePopover(); deleteIndices(selectedVisibleIndices()); };
+      addMenuBtn(pop, "refresh", `Sincronizar con GNAT${only}`, () => { closePopover(); enqueueGnatMetadataSync([f], true); });
+      const bColor = addMenuBtn(pop, "palette", "Color de referencia ▸", () => openColorPickerPopover(bColor, getPointColor(f), (c, live) => assignColorWithHistory(selectedVisibleIndices(), c, live), false, true));
+      addMenuBtn(pop, "clock", `Historial de este punto${only}`, () => { closePopover(); openHistoryPanel({ pointId: String(f.get("id")), pointCode: getPointCode(f) }); });
+
+      el("div", "pop-sep", null, pop);
+      addMenuBtn(pop, "trash", "Eliminar", () => { closePopover(); deleteIndices(selectedVisibleIndices()); }, { color: "var(--danger)" });
     });
   }
 
@@ -5522,6 +5531,7 @@
       const grid = el("div", "palette-grid", null, pop);
       for (const c of HIGH_CONTRAST_PALETTE) {
         const sw = el("button", "swatch", "", grid);
+        labelBtn(sw, "Color " + c);
         sw.style.background = c;
         if (c.toUpperCase() === String(currentColor || "").toUpperCase()) sw.style.outline = "2px solid #0F172A";
         sw.onclick = () => { rememberRecentColor(c); onPick(c); closePopover(); };
@@ -5532,6 +5542,7 @@
         const rGrid = el("div", "recent-swatches", null, pop);
         for (const c of state.recentColors) {
           const sw = el("button", "swatch", "", rGrid);
+          labelBtn(sw, "Color reciente " + c);
           sw.style.background = c;
           sw.onclick = () => { rememberRecentColor(c); onPick(c); closePopover(); };
         }
@@ -5568,8 +5579,9 @@
   // =========================================================================
   const addMenuBtn = (pop, iconName, label, onClick, opts = {}) => {
     const b = el("button", "pop-item", "", pop);
-    b.innerHTML = (iconName ? iconHtml(iconName, 14) : "") + `<span>${label}</span>`;
-    if (opts.disabled) b.disabled = true;
+    // R25·S4 — un ítem deshabilitado dice por qué (subtítulo + tooltip), en vez de quedar mudo.
+    b.innerHTML = (iconName ? iconHtml(iconName, 14) : "") + `<span>${label}${opts.disabled && opts.why ? `<small class="pop-why">${opts.why}</small>` : ""}</span>`;
+    if (opts.disabled) { b.disabled = true; if (opts.why) b.title = opts.why; }
     if (opts.color) b.style.color = opts.color;
     b.onclick = onClick;
     return b;
@@ -5586,8 +5598,8 @@
       el("div", "pop-sep", null, pop);
       el("div", "pop-title", "Exportar y Respaldo", pop);
       addMenuBtn(pop, "download", "Guardar copia (.json)", () => { closePopover(); downloadJSON(); });
-      addMenuBtn(pop, "download", "Exportar mapa completo (.kmz)", () => { closePopover(); downloadKMZ(); }, { disabled: state.points.length === 0 && state.spans.length === 0 });
-      addMenuBtn(pop, "table", "Exportar tabla (.csv)", () => { closePopover(); downloadCSV(); }, { disabled: state.points.length === 0 });
+      addMenuBtn(pop, "download", "Exportar mapa completo (.kmz)", () => { closePopover(); downloadKMZ(); }, { disabled: state.points.length === 0 && state.spans.length === 0, why: "Sin puntos para exportar" });
+      addMenuBtn(pop, "table", "Exportar tabla (.csv)", () => { closePopover(); downloadCSV(); }, { disabled: state.points.length === 0, why: "Sin puntos para exportar" });
 
       if (typeof w.showDirectoryPicker === "function") {
         const label = !state.backupDirHandle
@@ -5615,9 +5627,10 @@
 
       el("div", "pop-sep", null, pop);
       addMenuBtn(pop, "users", "Equipo / Supervisores (CC, TL, RD, JB)...", () => { closePopover(); openSupervisorsModal(); });
-      addMenuBtn(pop, "undo", `Deshacer último cambio (Ctrl+Z)${state.undoStack.length ? ` · ${state.undoStack.length}` : ""}`, () => { closePopover(); performUndo(); }, { disabled: state.undoStack.length === 0 });
+      addMenuBtn(pop, "undo", `Deshacer último cambio (Ctrl+Z)${state.undoStack.length ? ` · ${state.undoStack.length}` : ""}`, () => { closePopover(); performUndo(); }, { disabled: state.undoStack.length === 0, why: "Sin cambios para deshacer" });
       el("div", "pop-sep", null, pop);
-      addMenuBtn(pop, "", "Info (versión, almacenamiento, notas)...", () => { closePopover(); openInfoModal(); });
+      el("div", "pop-title", "Información", pop);
+      addMenuBtn(pop, "info", "Info (versión, almacenamiento, notas)...", () => { closePopover(); openInfoModal(); });
     });
   };
 
@@ -5629,7 +5642,7 @@
         const row = el("div", "inline-input-row", null, pop);
         const colorBtn = el("button", "swatch", "", row);
         colorBtn.style.background = z.color;
-        colorBtn.title = "Cambiar color";
+        labelBtn(colorBtn, "Cambiar color");
         colorBtn.onclick = () => openColorPickerPopover(colorBtn, z.color, (newColor) => {
           z.color = newColor; styleCache = new WeakMap(); markDirty(); refreshAll();
         });
@@ -5639,9 +5652,9 @@
         const isHidden = !isZoneVisible(z.id);
         const bEye = el("button", "btn-outline icon-btn", "", row);
         bEye.textContent = isHidden ? "◌" : "◉";
-        bEye.title = isHidden
+        labelBtn(bEye, isHidden
           ? `Mostrar "${z.name}" en el mapa`
-          : `Ocultar "${z.name}" del mapa (puntos y polígono)`;
+          : `Ocultar "${z.name}" del mapa (puntos y polígono)`);
         if (isHidden) bEye.style.opacity = "0.55";
         bEye.onclick = () => {
           setZoneVisible(z.id, !isZoneVisible(z.id));
@@ -5655,23 +5668,23 @@
 
         const bAutoPoly = el("button", "btn-outline icon-btn", "", row);
         setBtn(bAutoPoly, "refresh", "", 13);
-        bAutoPoly.title = `Autogenerar polígono de "${z.name}"`;
+        labelBtn(bAutoPoly, `Autogenerar polígono de "${z.name}"`);
         bAutoPoly.onclick = () => { closePopover(); generateZonePolygonFromPoints(z.id); };
 
         const bEditPoly = el("button", "btn-outline icon-btn", "", row);
         setBtn(bEditPoly, "edit", "", 13);
-        bEditPoly.title = `Editar vértices de "${z.name}"`;
+        labelBtn(bEditPoly, `Editar vértices de "${z.name}"`);
         bEditPoly.onclick = () => { closePopover(); startPolygonEditMode(z.id); };
 
         const bDrawPoly = el("button", "btn-outline icon-btn", "", row);
         setBtn(bDrawPoly, "polygon", "", 13);
-        bDrawPoly.title = `Dibujar polígono nuevo para "${z.name}"`;
+        labelBtn(bDrawPoly, `Dibujar polígono nuevo para "${z.name}"`);
         bDrawPoly.onclick = () => { closePopover(); startPolygonDrawMode(z.id); };
 
         if (!["D", "T", "F"].includes(z.id)) {
           const bDelZ = el("button", "btn-outline icon-btn", "", row);
           setBtn(bDelZ, "trash", "", 13);
-          bDelZ.title = `Eliminar zona "${z.id}"`;
+          labelBtn(bDelZ, `Eliminar zona "${z.id}"`);
           bDelZ.style.color = "var(--danger)";
           bDelZ.onclick = () => { deleteZone(z.id); btnZonas.click(); };
         } else {
@@ -5815,15 +5828,16 @@
       // Una línea de puntos de color; el detalle queda en el title y en un clic.
       for (const e of entries) el("span", "dot", "", head).style.background = e.color;
       head.title = `Leyenda · ${opt.label}: ${entries.map((e) => `${e.label} ${e.count}`).join(" · ")} (clic: desplegar · L: ocultar)`;
+      head.setAttribute("aria-label", head.title);
       head.onclick = () => setLegendMode("normal");
       return;
     }
     el("span", "", opt.label, head);
-    head.title = "Plegar la leyenda (L)";
+    labelBtn(head, "Plegar la leyenda (L)");
     head.onclick = () => setLegendMode("plegada");
     const close = el("button", "legend-close", "×", legend);
     close.type = "button";
-    close.title = "Ocultar la leyenda (se reactiva con L o desde Vista)";
+    labelBtn(close, "Ocultar la leyenda (se reactiva con L o desde Vista)");
     close.onclick = () => setLegendMode("oculta");
     for (const e of entries) {
       const row = el("div", "legend-row", "", legend);
@@ -5862,8 +5876,8 @@
 
   btnVista.onclick = () => {
     openCascade(btnVista, [
-      { kind: "check", label: "Pines de postes (H)", active: !state.hidePoles, pick: () => { toggleHidePoles(); closePopover(); } },
-      { kind: "check", label: "Vista tabla (V)", active: Boolean(tableView), pick: () => { toggleTableView(); closePopover(); } },
+      { kind: "check", label: "Pines de postes", hint: "H", active: !state.hidePoles, pick: () => { toggleHidePoles(); closePopover(); } },
+      { kind: "check", label: "Vista tabla", hint: "V", active: Boolean(tableView), pick: () => { toggleTableView(); closePopover(); } },
       { kind: "sep" },
       { kind: "title", label: "Aspecto del punto" },
       { label: "Color por", hint: "Alt+1..4", items: COLOR_BY_OPTIONS.map((o) => ({ kind: "radio", label: o.label, hint: o.hint, active: state.colorBy === o.id, pick: () => setColorBy(o.id) })) },
@@ -5875,6 +5889,7 @@
         { kind: "radio", label: "Ocultar etiquetas", active: state.labelMode === "ninguna", pick: () => setLabelMode("ninguna") }
       ] },
       { kind: "sep" },
+      { kind: "title", label: "Capas y base del mapa" },
       { label: "Red", items: [
         { kind: "check", label: "Vectores de tramos MT (A→B)", active: state.showSpans, pick: () => { state.showSpans = !state.showSpans; rebuildOverlayLayers(); closePopover(); } },
         { kind: "check", label: "Línea secuencial de ruta (1→2→3)", active: state.showRoute, pick: () => { state.showRoute = !state.showRoute; rebuildOverlayLayers(); closePopover(); } },
@@ -7225,7 +7240,9 @@
           el("div", "", p.name, info).style.fontWeight = "600";
           const dt = new Date(p.updatedAt || Date.now()).toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" });
           el("div", "", `${p.pointCount || 0} puntos · ${dt}`, info).style.cssText = "font-size:11px;color:var(--text-secondary);";
-          const bDel = el("button", "btn-outline icon-btn", "🗑", item);
+          const bDel = el("button", "btn-outline icon-btn", "", item);
+          setBtn(bDel, "trash", "", 13);
+          labelBtn(bDel, "Eliminar proyecto");
           bDel.onclick = async (ev) => {
             ev.stopPropagation();
             await dbDeleteProject(p.id);
@@ -7258,6 +7275,7 @@
       sp.style.cssText = `background:${hexToRgba(stObjHead.color, 0.14)};color:${stObjHead.color};border:1px solid ${hexToRgba(stObjHead.color, 0.35)};`;
     }
     const bClose = el("button", "btn-outline icon-btn", "", head);
+    labelBtn(bClose, "Cerrar");
     setBtn(bClose, "x", "", 14);
     bClose.onclick = closeModal;
 
@@ -7526,14 +7544,14 @@
     const btns = el("div", "", null, syncQueueBar);
     btns.style.cssText = "display:flex;gap:4px;flex-shrink:0;";
     const bPause = el("button", "", q.paused ? "▶" : "⏸", btns);
-    bPause.title = q.paused ? "Reanudar sincronización" : "Pausar sincronización";
+    labelBtn(bPause, q.paused ? "Reanudar sincronización" : "Pausar sincronización");
     bPause.onclick = () => {
       q.paused = !q.paused;
       renderSyncQueueBar();
       if (canStartDrain(q)) drainGnatSyncQueue();
     };
     const bCancel = el("button", "", "×", btns);
-    bCancel.title = "Cancelar sincronización";
+    labelBtn(bCancel, "Cancelar sincronización");
     bCancel.onclick = () => {
       cancelDrain(q);
       renderSyncQueueBar();
@@ -7870,6 +7888,7 @@
     const head = el("div", "modal-head", null, card);
     el("h2", "", "Importar códigos o tabla desde Excel", head);
     const bClose = el("button", "btn-outline", "×", head);
+    labelBtn(bClose, "Cerrar");
     bClose.onclick = closeModal;
 
     const body = el("div", "modal-body", null, card);
@@ -8146,6 +8165,7 @@
       const row = el("div", "inline-input-row", null, body);
       row.style.cssText = "display:flex;align-items:center;gap:8px;border:1px solid var(--border);padding:6px 8px;border-radius:8px;";
       const sw = el("button", "swatch", "", row);
+      labelBtn(sw, `Cambiar color de "${s.name}"`);
       sw.style.background = s.color;
       sw.onclick = () => openColorPickerPopover(sw, s.color, (c) => {
         s.color = c;
