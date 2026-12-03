@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.34",
+    "fecha": "2026-12-03",
+    "commit": "02352f4",
+    "notas": [
+      "role-based filter controls, active-filter tokens, GNAT catalog block, three-layer top bar (R25b)"
+    ]
+  },
+  {
     "version": "13.9.30",
     "fecha": "2026-12-03",
     "commit": "96bd33c",
