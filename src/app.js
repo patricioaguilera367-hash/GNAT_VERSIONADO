@@ -178,6 +178,11 @@
     return out;
   };
 
+  // R24: qué columnas se ven (orden del proyecto, supervisor sólo si hay varios, sin las ocultas).
+  // Lo usan el cajón (renderTable) y la Vista tabla: un solo dueño de la regla.
+  const visibleTableColumns = () =>
+    orderedTableColumns().filter(c => (!c.requiresMultiSup || isMultiSupActive()) && !state.hiddenColumns.has(c.id));
+
   // =========================================================================
   // 2. ESTADO DE LA APLICACIÓN
   // =========================================================================
@@ -192,6 +197,8 @@
     return "proj-" + ms;
   }
   let legend = null;           // R21·C4: la tarjeta; se crea con el resto de la interfaz
+  let tableView = null;        // R24: la Vista tabla abierta (null = cerrada, sin DOM ni instancia)
+  let tvArea = null;           // R24: área libre del mapa que syncLayoutToMapViewport mide
   const state = {
     projectId: newProjectId(Date.now()),
     projectName: "Proyecto sin título",
@@ -317,7 +324,7 @@
   // antes cerraban sobre este IIFE y se reciben las funciones listas para usar.
   const {
     getPointZoneIds, getSupId, compactSummary, getPointColor, columnValues, matchesColumnFilters, withKeyVisible,
-    unionNetworkPoles, selectNetworkPoles
+    unionNetworkPoles, selectNetworkPoles, networkPoleRow
   } = window.__C_TABLE_CORE.createTableCore({
     state,
     isHex,
@@ -1344,6 +1351,11 @@
 
   const btnToggleDrawer = el("button", "active-pill", "", topRight);
   setBtn(btnToggleDrawer, "table", "Tabla", 14);
+  // R24: vista grande de sólo lectura sobre los mismos datos; el atajo es V.
+  const btnTableView = el("button", "btn-outline", "", topRight);
+  setBtn(btnTableView, "maximize", "Vista tabla", 14);
+  btnTableView.title = "Vista tabla (V): los puntos del proyecto en una grilla grande, solo lectura";
+  btnTableView.setAttribute("aria-pressed", "false");
   const btnCollapse = el("button", "btn-outline icon-btn", "", topRight);
   setBtn(btnCollapse, "minus", "", 14);
   btnCollapse.setAttribute("aria-label", "Minimizar panel");
@@ -1592,6 +1604,7 @@
     // barra de herramientas (arriba) y del buscador de GNAT (arriba a la derecha).
     legend.style.left = `${Math.max(12, Math.round(rect.left) + 12)}px`;
     legend.style.bottom = `${Math.max(44, Math.round(w.innerHeight - rect.bottom) + 44)}px`;
+    layoutTableView({ left: freeLeft, right: freeRight, top: rect.top, bottom: rect.bottom }); // R24
   }
 
   try {
@@ -3168,6 +3181,142 @@
     return Array.from(state.selected).filter((i) => vis.has(i));
   }
 
+  // R24 — piezas de celda compartidas por el cajón y la Vista tabla: un solo dueño de cómo se
+  // dibuja una pastilla de zona, la insignia del supervisor y el estado. Antes vivían en línea
+  // dentro de renderTable; la vista tabla las consume en vez de copiarlas.
+  function zonePillsEl(zids) {
+    // Todas las zonas, sin tope. Van en un contenedor que envuelve: en una celda
+    // angosta el chip se comprimía hasta quedar en su borde y se veía como dos
+    // arcos sueltos, que era lo que el chip viejo mostraba.
+    const zWrap = doc.createElement("div");
+    zWrap.className = "zone-pill-wrap";
+    for (const zid of zids) {
+      const z = state.zones.get(zid);
+      const pill = doc.createElement("span");
+      pill.className = "zone-pill";
+      const c = z?.color || HIGH_CONTRAST_PALETTE[0];
+      pill.style.background = hexToRgba(c, 0.16);
+      pill.style.color = "#0F172A";
+      pill.style.border = `1px solid ${c}`;
+      pill.textContent = zid;
+      pill.title = z?.name || zid;
+      zWrap.appendChild(pill);
+    }
+    return zWrap;
+  }
+
+  function supBadgeEl(color, initials) {
+    const b = doc.createElement("span");
+    b.className = "sup-badge";
+    b.style.background = color;
+    b.style.color = contrastText(color);
+    b.textContent = initials;
+    return b;
+  }
+
+  function statusLabelInto(parent, name, color) {
+    const d = doc.createElement("span");
+    d.className = "status-dot";
+    d.style.background = color;
+    parent.appendChild(d);
+    const t = doc.createElement("span");
+    t.textContent = name;
+    parent.appendChild(t);
+  }
+
+  // R23·T23b: dos conceptos. `state.selected` = casillas (barra y acciones); el clic simple
+  // sólo fija la selección SUAVE (`state.focused`: sombreado de fila y punto resaltado en
+  // el mapa) y no toca las casillas. Ctrl/Cmd alterna una casilla; Shift suma el rango
+  // desde el último punto tocado (incluido) sobre lo visible.
+  // R23·T23d: el clic simple no hace zoom: sólo panea sin cambiar el zoom si el punto
+  // quedó fuera de la vista. Centrar con zoom es explícito: Alt+clic o el botón de mira.
+  // R24·S4: un solo dueño. El cajón y la Vista tabla llaman acá con el evento (o un objeto
+  // con shiftKey/ctrlKey/metaKey/altKey).
+  function onPointRowClick(idx, ev) {
+    const plainClick = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey;
+    const vis = visibleIndexSet();
+    const order = [];
+    state.points.forEach((f, i) => { if (vis.has(i)) order.push(i); });
+    const extendTo = (target) => {
+      const a = order.indexOf(state.lastTouchedIdx);
+      const b = order.indexOf(target);
+      if (a < 0 || b < 0) return false;
+      for (let k = Math.min(a, b); k <= Math.max(a, b); k++) state.selected.add(order[k]);
+      return true;
+    };
+    if (ev.shiftKey && extendTo(idx)) {
+      // rango tomado de lo visible, así no entra un punto que el filtro esconde
+    } else if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+      // Ctrl/Cmd (o Shift sin ancla) alterna la casilla del punto tocado.
+      if (state.selected.has(idx)) state.selected.delete(idx);
+      else state.selected.add(idx);
+      state.lastTouchedIdx = idx;
+    } else {
+      state.lastTouchedIdx = idx;
+    }
+    state.focused = idx;
+    refreshAll();
+    // El llamador puede entregar la acción concreta (mira o paneo); esta función sigue siendo
+    // la única que decide CUÁNDO mover el mapa junto con la selección suave.
+    const move = ev.move || (ev.altKey
+      ? (clickedIdx) => locateRow(clickedIdx)
+      : (clickedIdx) => panIfOutsideView(clickedIdx));
+    if (ev.altKey || plainClick) move(idx);
+  }
+
+  // Clic en un poste de red (cajón o Vista tabla): centra con zoom, sin tocar la selección.
+  function focusNetworkPole(pole) {
+    const view = map.getView();
+    const xy = ol.proj.fromLonLat(pole.lonlat, view.getProjection());
+    view.animate({ center: xy, zoom: Math.max(view.getZoom() || 0, 18), duration: 220 });
+  }
+
+  // Orden de la tabla del cajón (state.sortBy / state.sortDir). Un solo dueño: la Vista tabla
+  // (R24) parte del mismo orden.
+  function sortPoints(list) {
+    return [...list].sort((a, b) => {
+      const mul = state.sortDir === "asc" ? 1 : -1;
+      if (state.sortBy === "codigo") {
+        return getPointCode(a).localeCompare(getPointCode(b), "es", { numeric: true, sensitivity: "base" }) * mul;
+      }
+      if (state.sortBy === "zona") {
+        const za = getPointZoneIds(a).join(",") || "zzz";
+        const zb = getPointZoneIds(b).join(",") || "zzz";
+        return za.localeCompare(zb, "es", { numeric: true, sensitivity: "base" }) * mul;
+      }
+      if (state.sortBy === "sup") {
+        const sa = CAT.foldText(state.supervisors.get(getSupId(a))?.name || "");
+        const sb = CAT.foldText(state.supervisors.get(getSupId(b))?.name || "");
+        return sa.localeCompare(sb, "es", { numeric: true }) * mul;
+      }
+      if (state.sortBy === "estado") {
+        const ea = state.statuses.get(a.get("estadoEjec") || "pendiente")?.name || "";
+        const eb = state.statuses.get(b.get("estadoEjec") || "pendiente")?.name || "";
+        return ea.localeCompare(eb, "es", { numeric: true, sensitivity: "base" }) * mul;
+      }
+      if (state.sortBy === "equipo") {
+        const da = String(a.get("gnatMeta")?.deviceDisplay || "");
+        const db = String(b.get("gnatMeta")?.deviceDisplay || "");
+        return da.localeCompare(db, "es", { numeric: true, sensitivity: "base" }) * mul;
+      }
+      if (state.sortBy === "dist") {
+        // -1 = sin dato, así los puntos sin medir quedan juntos en un extremo.
+        const qa = Number(a.get("gnatMeta")?.distMeters ?? -1);
+        const qb = Number(b.get("gnatMeta")?.distMeters ?? -1);
+        return (qa - qb) * mul;
+      }
+      if (state.sortBy === "coci") {
+        const ca = String(a.get("gnatMeta")?.coci3f || "");
+        const cb = String(b.get("gnatMeta")?.coci3f || "");
+        return ca.localeCompare(cb, "es", { numeric: true, sensitivity: "base" }) * mul;
+      }
+      const na = Number(a.get("numero")) || 0;
+      const nb = Number(b.get("numero")) || 0;
+      if (na !== nb) return (na - nb) * mul;
+      return String(a.get("rolPT") || "").localeCompare(String(b.get("rolPT") || ""), "es", { numeric: true }) * mul;
+    });
+  }
+
   function renderTable() {
     pruneSelection();
     const visible = getFilteredPoints();
@@ -3202,7 +3351,7 @@
     // S18: el orden del proyecto manda, y lo que está oculto no se renderiza. Sin este
     // filtro las nueve columnas sumaban más ancho que la tabla y la única elástica
     // (Código) colapsaba a 0 px, que se veía como "borraste el código del poste".
-    const columns = orderedTableColumns().filter(c => (!c.requiresMultiSup || multiSup) && !state.hiddenColumns.has(c.id));
+    const columns = visibleTableColumns();
     // S25: en compacto la tabla ocupa todo el ancho para que Código absorba lo que antes
     // era un hueco a la derecha.
     table.style.width = state.compactTable ? "100%" : "";
@@ -3269,47 +3418,7 @@
       };
     }
 
-    const sortedVisible = [...visible].sort((a, b) => {
-      const mul = state.sortDir === "asc" ? 1 : -1;
-      if (state.sortBy === "codigo") {
-        return getPointCode(a).localeCompare(getPointCode(b), "es", { numeric: true, sensitivity: "base" }) * mul;
-      }
-      if (state.sortBy === "zona") {
-        const za = getPointZoneIds(a).join(",") || "zzz";
-        const zb = getPointZoneIds(b).join(",") || "zzz";
-        return za.localeCompare(zb, "es", { numeric: true, sensitivity: "base" }) * mul;
-      }
-      if (state.sortBy === "sup") {
-        const sa = CAT.foldText(state.supervisors.get(getSupId(a))?.name || "");
-        const sb = CAT.foldText(state.supervisors.get(getSupId(b))?.name || "");
-        return sa.localeCompare(sb, "es", { numeric: true }) * mul;
-      }
-      if (state.sortBy === "estado") {
-        const ea = state.statuses.get(a.get("estadoEjec") || "pendiente")?.name || "";
-        const eb = state.statuses.get(b.get("estadoEjec") || "pendiente")?.name || "";
-        return ea.localeCompare(eb, "es", { numeric: true, sensitivity: "base" }) * mul;
-      }
-      if (state.sortBy === "equipo") {
-        const da = String(a.get("gnatMeta")?.deviceDisplay || "");
-        const db = String(b.get("gnatMeta")?.deviceDisplay || "");
-        return da.localeCompare(db, "es", { numeric: true, sensitivity: "base" }) * mul;
-      }
-      if (state.sortBy === "dist") {
-        // -1 = sin dato, así los puntos sin medir quedan juntos en un extremo.
-        const qa = Number(a.get("gnatMeta")?.distMeters ?? -1);
-        const qb = Number(b.get("gnatMeta")?.distMeters ?? -1);
-        return (qa - qb) * mul;
-      }
-      if (state.sortBy === "coci") {
-        const ca = String(a.get("gnatMeta")?.coci3f || "");
-        const cb = String(b.get("gnatMeta")?.coci3f || "");
-        return ca.localeCompare(cb, "es", { numeric: true, sensitivity: "base" }) * mul;
-      }
-      const na = Number(a.get("numero")) || 0;
-      const nb = Number(b.get("numero")) || 0;
-      if (na !== nb) return (na - nb) * mul;
-      return String(a.get("rolPT") || "").localeCompare(String(b.get("rolPT") || ""), "es", { numeric: true }) * mul;
-    });
+    const sortedVisible = sortPoints(visible);
     const frag = doc.createDocumentFragment();
     if (state.points.length === 0) {
       const trEmpty = doc.createElement("tr");
@@ -3509,24 +3618,7 @@
       const tdZ = doc.createElement("td");
       const zids = columnValues(f, "zona");
       if (zids.length) {
-        // Todas las zonas, sin tope. Van en un contenedor que envuelve: en una celda
-        // angosta el chip se comprimía hasta quedar en su borde y se veía como dos
-        // arcos sueltos, que era lo que el chip viejo mostraba.
-        const zWrap = doc.createElement("div");
-        zWrap.className = "zone-pill-wrap";
-        for (const zid of zids) {
-          const z = state.zones.get(zid);
-          const pill = doc.createElement("span");
-          pill.className = "zone-pill";
-          const c = z?.color || HIGH_CONTRAST_PALETTE[0];
-          pill.style.background = hexToRgba(c, 0.16);
-          pill.style.color = "#0F172A";
-          pill.style.border = `1px solid ${c}`;
-          pill.textContent = zid;
-          pill.title = z?.name || zid;
-          zWrap.appendChild(pill);
-        }
-        tdZ.appendChild(zWrap);
+        tdZ.appendChild(zonePillsEl(zids));
       } else {
         tdZ.textContent = "—";
         tdZ.style.color = "#64748B";
@@ -3536,12 +3628,7 @@
       if (multiSup) {
         tdS = doc.createElement("td");
         const sup = state.supervisors.get(getSupId(f)) || DEFAULT_SUPERVISORS[0];
-        const b = doc.createElement("span");
-        b.className = "sup-badge";
-        b.style.background = sup.color;
-        b.style.color = contrastText(sup.color);
-        b.textContent = columnValues(f, "sup")[0];
-        tdS.appendChild(b);
+        tdS.appendChild(supBadgeEl(sup.color, columnValues(f, "sup")[0]));
       }
 
       // Columnas opcionales: revelan la información que el código de poste ya trae
@@ -3553,13 +3640,7 @@
         tdEstado = doc.createElement("td");
         const stx = state.statuses.get(f.get("estadoEjec") || "pendiente");
         if (stx) {
-          const d = doc.createElement("span");
-          d.className = "status-dot";
-          d.style.background = stx.color;
-          tdEstado.appendChild(d);
-          const t = doc.createElement("span");
-          t.textContent = stx.name;
-          tdEstado.appendChild(t);
+          statusLabelInto(tdEstado, stx.name, stx.color);
         } else {
           tdEstado.textContent = "—";
         }
@@ -3597,44 +3678,17 @@
         tr.appendChild(cell);
       }
 
-      // R23·T23b: dos conceptos. `state.selected` = casillas (barra y acciones); el clic simple
-      // sólo fija la selección SUAVE (`state.focused`: sombreado de fila y punto resaltado en
-      // el mapa) y no toca las casillas. Ctrl/Cmd alterna una casilla; Shift suma el rango
-      // desde el último punto tocado (incluido) sobre lo visible.
-      // R23·T23d: el clic simple no hace zoom: sólo panea sin cambiar el zoom si el punto
-      // quedó fuera de la vista. Centrar con zoom es explícito: Alt+clic o el botón de mira.
       // R23·T23c: con Shift/Ctrl el mousedown se cancela para que el navegador no arranque
-      // una selección de texto que se solapa con la selección de filas.
+      // una selección de texto que se solapa con la selección de filas. La selección en sí: onPointRowClick.
       tr.onmousedown = (ev) => {
         if (ev.target.closest && ev.target.closest("input, button")) return;
         if (ev.shiftKey || ev.ctrlKey || ev.metaKey) ev.preventDefault();
       };
       tr.onclick = (ev) => {
-        const plainClick = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey;
-        const vis = visibleIndexSet();
-        const order = [];
-        state.points.forEach((f, i) => { if (vis.has(i)) order.push(i); });
-        const extendTo = (target) => {
-          const a = order.indexOf(state.lastTouchedIdx);
-          const b = order.indexOf(target);
-          if (a < 0 || b < 0) return false;
-          for (let k = Math.min(a, b); k <= Math.max(a, b); k++) state.selected.add(order[k]);
-          return true;
-        };
-        if (ev.shiftKey && extendTo(idx)) {
-          // rango tomado de lo visible, así no entra un punto que el filtro esconde
-        } else if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-          // Ctrl/Cmd (o Shift sin ancla) alterna la casilla del punto tocado.
-          if (state.selected.has(idx)) state.selected.delete(idx);
-          else state.selected.add(idx);
-          state.lastTouchedIdx = idx;
-        } else {
-          state.lastTouchedIdx = idx;
-        }
-        state.focused = idx;
-        refreshAll();
-        if (ev.altKey) locateRow(idx);
-        else if (plainClick) panIfOutsideView(idx);
+        // La acción se elige acá, pero la condición que la ejecuta vive en onPointRowClick:
+        // cajón y Vista tabla comparten la misma selección suave y el mismo paneo.
+        const move = ev.altKey ? () => locateRow(idx) : () => panIfOutsideView(idx);
+        onPointRowClick(idx, { shiftKey: ev.shiftKey, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, altKey: ev.altKey, move });
       };
       tr.ondblclick = (ev) => { ev.stopPropagation(); openEditPointModal(idx); };
       tr.oncontextmenu = (ev) => {
@@ -3759,11 +3813,7 @@
           const tdS = doc.createElement("td");
           tr.appendChild(tdS);
         }
-        tr.onclick = () => {
-          const view = map.getView();
-          const xy = ol.proj.fromLonLat(gn.lonlat, view.getProjection());
-          view.animate({ center: xy, zoom: Math.max(view.getZoom() || 0, 18), duration: 220 });
-        };
+        tr.onclick = () => focusNetworkPole(gn);
         frag.appendChild(tr);
       }
     }
@@ -3773,6 +3823,7 @@
     stepLabel.textContent = visible.length ? `${pos >= 0 ? pos + 1 : 0}/${visible.length}` : "0/0";
     btnPrev.disabled = btnNext.disabled = visible.length === 0;
     renderContextActionBar();
+    scheduleTableViewRefresh(); // R24: la Vista tabla sigue a los datos (con throttle)
   }
 
   function renderContextActionBar() {
@@ -3806,9 +3857,262 @@
   function refreshAll() {
     renderFilterChips();
     renderTable();
+    scheduleTableViewRefresh();
     rebuildOverlayLayers();
     renderLegend();
   }
+
+  // ===== R24 vista-tabla: inicio =====
+  // R24 — «Vista tabla»: una vista grande, de SÓLO LECTURA (R22: esta fase no escribe), con
+  // Tabulator montado dentro del Shadow DOM de la app. Las filas salen de la misma fuente que el
+  // cajón (getFilteredPoints + getVisibleNetworkPoles, en el mismo orden: sortPoints) y los
+  // valores/colores de las funciones dueñas de table-core (columnValues, getPointColor): acá no
+  // se recalcula ninguna regla. El clic de fila es el del cajón (onPointRowClick). Los filtros y
+  // la búsqueda son los de la app: Tabulator no filtra.
+  const TV = window.__C_TABLE_VIEW;
+  const TV_REFRESH_MS = 250;
+  // Teclas que en Tabulator abren un editor o escriben: sobre una columna sin editor, Enter
+  // lanza una excepción (spike R24), así que la vista las intercepta antes de que lleguen.
+  const TV_BLOCKED_KEYS = new Set(["Enter", "F2", "Delete", "Backspace"]);
+
+  function tvBuildRows() {
+    const order = new Map();
+    state.points.forEach((f, i) => order.set(f, i));
+    const items = [...sortPoints(getFilteredPoints()), ...getVisibleNetworkPoles().map(networkPoleRow)];
+    return TV.buildRows(items, {
+      columnValues,
+      getPointColor,
+      indexOf: (f) => order.get(f),
+      zoneMeta: (id) => state.zones.get(id),
+      supMeta: (f) => state.supervisors.get(getSupId(f)) || DEFAULT_SUPERVISORS[0],
+      statusMeta: (f) => state.statuses.get(f.get("estadoEjec") || "pendiente")
+    });
+  }
+
+  // Tabulator pertenece a la ventana superior, no al iframe del mapa. Sus formatters deben
+  // devolver nodos de esa misma ventana; uno del documento del iframe se monta vacío.
+  const tvElement = (tag, className, text) => {
+    const node = window.document.createElement(tag);
+    if (className) node.className = className;
+    if (text != null) node.textContent = text;
+    return node;
+  };
+  const tvFormatters = {
+    codigo: (cell) => {
+      const d = cell.getData();
+      const span = tvElement("span", "code-mono", (d.kind === "apertura" ? "✕ " : "") + d.codigo);
+      span.style.fontWeight = "600";
+      if (d.kind === "apertura") span.style.color = OPENING_COLOR;
+      if (d.kind === "red") span.style.color = "#475569";
+      return span;
+    },
+    zona: (cell) => {
+      const d = cell.getData();
+      if (!d.zonas.length) {
+        const dash = tvElement("span", "", "—");
+        dash.style.color = "#64748B";
+        return dash;
+      }
+      const wrap = tvElement("div", "zone-pill-wrap");
+      for (const z of d.zonas) {
+        const pill = tvElement("span", "zone-pill", z.id);
+        const color = z.color || HIGH_CONTRAST_PALETTE[0];
+        pill.style.background = hexToRgba(color, 0.16);
+        pill.style.color = "#0F172A";
+        pill.style.border = "1px solid " + color;
+        pill.title = z.name || z.id;
+        wrap.appendChild(pill);
+      }
+      return wrap;
+    },
+    sup: (cell) => {
+      const d = cell.getData();
+      if (!d.sup) return "";
+      const badge = tvElement("span", "sup-badge", d.sup);
+      badge.style.background = d.supColor;
+      badge.style.color = contrastText(d.supColor);
+      return badge;
+    },
+    estado: (cell) => {
+      const d = cell.getData();
+      if (!d.estado) return "";
+      const box = tvElement("span");
+      const dot = tvElement("span", "status-dot");
+      dot.style.background = d.estadoColor;
+      box.append(dot, window.document.createTextNode(d.estado));
+      return box;
+    }
+  };
+
+  function tvSyncFocus() {
+    const tv = tableView;
+    if (!tv || !tv.built) return;
+    const key = state.focused >= 0 ? TV.pointKey(state.focused) : null;
+    if (key === tv.focusedKey) return;
+    const mark = (k, on) => {
+      if (!k) return;
+      const row = tv.table.getRow(k);
+      const node = row && row.getElement();
+      if (node) node.classList.toggle("tv-focused", on);
+    };
+    mark(tv.focusedKey, false);
+    tv.focusedKey = key;
+    mark(key, true);
+  }
+
+  function tvColumnsKey() {
+    return visibleTableColumns().map((c) => c.id).join(",");
+  }
+
+  function refreshTableView() {
+    const tv = tableView;
+    if (!tv || !tv.built) return;
+    const rows = tvBuildRows();
+    const sig = TV.rowsSignature(rows);
+    const colsKey = tvColumnsKey();
+    if (colsKey !== tv.colsKey) {
+      tv.colsKey = colsKey;
+      tv.table.setColumns(TV.buildColumns(visibleTableColumns(), tvFormatters));
+    }
+    if (sig !== tv.signature) {
+      tv.signature = sig;
+      tv.table.replaceData(rows);
+      tv.count.textContent = `${rows.length} filas`;
+    }
+    tvSyncFocus();
+  }
+
+  // Refresco con throttle: renderTable lo llama en cada repintado (también un clic de fila).
+  function scheduleTableViewRefresh() {
+    if (!tableView || tableView.timer) return;
+    tableView.timer = window.setTimeout(() => {
+      if (!tableView) return;
+      tableView.timer = null;
+      refreshTableView();
+    }, TV_REFRESH_MS);
+  }
+
+  // La vista ocupa ≈ 80 % del área libre del mapa (a la izquierda del cajón): margen del 10 %.
+  function layoutTableView(area) {
+    tvArea = area;
+    if (!tableView || !area) return;
+    const mx = Math.round((area.right - area.left) * 0.1);
+    const my = Math.round((area.bottom - area.top) * 0.1);
+    const p = tableView.panel.style;
+    p.left = `${Math.round(area.left) + mx}px`;
+    p.right = `${Math.round(w.innerWidth - area.right) + mx}px`;
+    p.top = `${Math.round(area.top) + my}px`;
+    p.bottom = `${Math.round(w.innerHeight - area.bottom) + my}px`;
+  }
+
+  function tvRowClick(d, ev) {
+    if (d.kind === "red") {
+      const pole = getNetworkPoles().find((p) => p.code === d.codigo);
+      if (pole) focusNetworkPole(pole);
+      return;
+    }
+    // Shift/Ctrl pertenecen a la selección de rango de la vista: sólo Alt (centrar) se traslada.
+    const altKey = Boolean(ev && ev.altKey);
+    onPointRowClick(d.idx, { altKey, move: altKey ? locateRow : panIfOutsideView });
+  }
+
+  function setTableViewButton(on) {
+    btnTableView.classList.toggle("active-pill", on);
+    btnTableView.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+
+  function openTableView() {
+    if (tableView) return;
+    if (!TV || typeof window.Tabulator !== "function") {
+      showToast("La Vista tabla no está disponible: falta la biblioteca.", true);
+      return;
+    }
+    const panel = el("section", "tv-panel");
+    panel.setAttribute("role", "dialog");
+    panel.setAttribute("aria-label", "Vista tabla");
+    const head = el("div", "tv-head", null, panel);
+    el("span", "tv-title", "Vista tabla", head);
+    const count = el("span", "tv-count", "", head);
+    el("span", "tv-hint", "Solo lectura · arrastrá para elegir un rango · Ctrl+C lo copia para Excel · Esc cierra", head);
+    const bClose = el("button", "icon-btn tv-close", "", head);
+    setBtn(bClose, "x", "", 14);
+    bClose.title = "Cerrar la vista tabla (Esc)";
+    bClose.setAttribute("aria-label", "Cerrar la vista tabla");
+    const styleNode = el("style", "", null, panel);
+    styleNode.textContent = window.__C_TABULATOR_CSS || "";
+    const body = el("div", "tv-body", null, panel);
+    // Tabulator valida el contenedor con `instanceof HTMLElement` de SU ventana (la de arriba): un div creado con el
+    // documento del iframe del mapa falla con «Invalid element provided». Se crea con el documento de arriba y se
+    // adopta dentro del shadow root.
+    const holder = window.document.createElement("div");
+    holder.className = "tv-holder";
+    body.appendChild(holder);
+    panel.addEventListener("keydown", (ev) => {
+      const blockedCombo = (ev.ctrlKey || ev.metaKey) && ["v", "x"].includes(ev.key.toLowerCase());
+      if (TV_BLOCKED_KEYS.has(ev.key) || blockedCombo) {
+        ev.stopPropagation();
+        ev.preventDefault();
+      }
+    }, true);
+    bClose.onclick = () => closeTableView();
+
+    const rows = tvBuildRows();
+    const tv = { panel, table: null, count, built: false, timer: null, signature: TV.rowsSignature(rows), colsKey: tvColumnsKey(), focusedKey: null };
+    tableView = tv;
+    count.textContent = `${rows.length} filas`;
+    tv.table = new window.Tabulator(holder, {
+      data: rows,
+      index: "key",
+      columns: TV.buildColumns(visibleTableColumns(), tvFormatters),
+      height: "100%",
+      layout: "fitColumns",
+      placeholder: "Sin filas con los filtros actuales",
+      movableColumns: false,
+      selectableRange: 1,
+      selectableRangeColumns: false,
+      selectableRangeRows: false,
+      selectableRangeClearCells: false,
+      selectableRangeFill: false,
+      clipboard: "copy",
+      clipboardCopyRowRange: "range",
+      clipboardCopyConfig: { columnHeaders: false, rowHeaders: false },
+      popupContainer: panel,
+      rowFormatter: (row) => {
+        const d = row.getData();
+        const node = row.getElement();
+        node.classList.toggle("tv-focused", Boolean(tableView) && d.key === tableView.focusedKey);
+        const first = node.firstElementChild;
+        if (first && d.color) first.style.boxShadow = `inset 3px 0 0 ${d.color}`;
+      },
+    });
+    // El constructor ya devolvió una instancia funcional: el callback tableBuilt de opciones
+    // no se emite en esta versión de Tabulator, y dejaría built en falso para siempre.
+    tv.built = true;
+    tv.table.on("rowClick", (ev, row) => tvRowClick(row.getData(), ev));
+    tvSyncFocus();
+    refreshTableView();
+    setTableViewButton(true);
+    syncLayoutToMapViewport();
+    layoutTableView(tvArea);
+  }
+
+  function closeTableView() {
+    const tv = tableView;
+    if (!tv) return;
+    tableView = null; // primero: un refresco pendiente ya no encuentra la vista
+    if (tv.timer) w.clearTimeout(tv.timer);
+    try { tv.table.destroy(); } catch (_) { /* una instancia a medio construir no debe impedir cerrar */ }
+    tv.panel.remove();
+    setTableViewButton(false);
+  }
+
+  function toggleTableView() {
+    if (tableView) closeTableView();
+    else openTableView();
+  }
+
+  btnTableView.onclick = toggleTableView;
+  // ===== R24 vista-tabla: fin =====
 
   // =========================================================================
   // 12. ASIGNACIÓN DE ZONAS, COLORES, SUPERVISORES Y POPOVERS
@@ -4845,6 +5149,7 @@
   btnVista.onclick = () => {
     openCascade(btnVista, [
       { kind: "check", label: "Pines de postes (H)", active: !state.hidePoles, pick: () => { toggleHidePoles(); closePopover(); } },
+      { kind: "check", label: "Vista tabla (V)", active: Boolean(tableView), pick: () => { toggleTableView(); closePopover(); } },
       { kind: "sep" },
       { kind: "title", label: "Aspecto del punto" },
       { label: "Color por", hint: "Alt+1..4", items: COLOR_BY_OPTIONS.map((o) => ({ kind: "radio", label: o.label, hint: o.hint, active: state.colorBy === o.id, pick: () => setColorBy(o.id) })) },
@@ -7330,14 +7635,24 @@
       toggleHidePoles();
       return;
     }
+    if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "v" && !inInput) {
+      toggleTableView();
+      return;
+    }
     if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && ev.key.toLowerCase() === "l" && !inInput) {
       setLegendMode(LEGEND_CORE.nextLegendMode(state.legendMode));
       return;
     }
     if (ev.key === "Escape") {
+      const popoverWasOpen = Boolean(activePopover);
       closePopover();
       if (!modalBackdrop.classList.contains("hidden")) {
         closeModal();
+        return;
+      }
+      // R24: Esc cierra la Vista tabla (si un popover estaba abierto, ese Esc es del popover).
+      if (tableView && !popoverWasOpen) {
+        closeTableView();
         return;
       }
       if (state.cursorMode !== "nav") {
@@ -7376,6 +7691,7 @@
 
   function destroy() {
     w.clearTimeout(autosaveTimer);
+    closeTableView();
     setCursorMode("nav");
     if (dragBoxInteraction) map.removeInteraction(dragBoxInteraction);
     map.un("singleclick", onMapSingleClick);
