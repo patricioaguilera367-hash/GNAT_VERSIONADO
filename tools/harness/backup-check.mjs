@@ -24,12 +24,16 @@ const sha256 = async (bytes) => createHash("sha256").update(bytes).digest("hex")
 
 const coreSrc = read("src/backup-core.js");
 let core = null;
+let historyCore = null;
 if (coreSrc == null) check("src/backup-core.js existe", false);
 else {
   try {
     const win = {};
+    // describeLastBackup delega el formato de fecha en history-core (único dueño).
+    new Function("window", read("src/history-core.js"))(win);
     new Function("window", coreSrc)(win);
     core = win.__C_BACKUP_CORE || null;
+    historyCore = win.__C_HISTORY || null;
   } catch (e) { check("src/backup-core.js carga", false, e.message); }
   check("expone __C_BACKUP_CORE", !!core);
 }
@@ -195,7 +199,10 @@ if (core) {
     const nm = core.backupFolderName(new Date(2026, 11, 2, 9, 5));
     check("backupFolderName", nm === "gnat-respaldo-20261202-0905", nm);
     const d = core.describeLastBackup({ fecha: "2026-12-02T10:00:00.000Z", registros: 12345 });
-    check("describeLastBackup nombra fecha y registros", /2026-12-02/.test(d) && /12\D?345/.test(d), d);
+    const expectedDate = historyCore.formatDate("2026-12-02T10:00:00.000Z");
+    check("describeLastBackup nombra fecha (DD-MM-AAAA HH:MM, la de history-core) y registros", /^\d{2}-\d{2}-\d{4} \d{2}:\d{2} · /.test(d) && d.startsWith(expectedDate) && /12\D?345/.test(d) && !/UTC|T10:00/.test(d), d);
+    check("describeLastBackup con fecha inválida no revienta", /desconocida/.test(core.describeLastBackup({ fecha: "no-es-fecha", registros: 1 })));
+    check("backup-core.js no formatea fechas por su cuenta (usa history-core)", /__C_HISTORY/.test(coreSrc) && !/\.slice\(0, 16\)/.test(coreSrc));
     check("describeLastBackup sin respaldo", /ninguno/i.test(core.describeLastBackup(null)));
   });
   check("el núcleo no toca DOM, IndexedDB ni crypto", !/\b(document|indexedDB|crypto|showDirectoryPicker)\b/.test(coreSrc.replace(/\/\/.*$/gm, "")));
@@ -208,6 +215,9 @@ if (bg == null || app == null) { console.error("no se pudo leer src/"); process.
 const idx = (n) => bg.indexOf(`"src/${n}.js"`);
 check("background.js lista backup-core.js antes de app.js", idx("backup-core") > 0 && idx("backup-core") < idx("app"));
 check("un solo punto de inyección de archivos", (bg.match(/files:\s*\[/g) || []).length === 1);
+// R22 / T22d: el historial vive en su propio almacén y entra al respaldo SOLO por la enumeración dinámica.
+check("la base crea el almacén gnat_history (entra al respaldo por objectStoreNames)", /createObjectStore\("gnat_history"/.test(app) && /DB_VERSION = 4;/.test(app));
+check("el almacén gnat_history no se nombra dentro del bloque de respaldo", (() => { const x = app.indexOf("R19 BACKUP BEGIN"), y = app.indexOf("R19 BACKUP END"); return x > 0 && y > x && !app.slice(x, y).includes("gnat_history"); })());
 check("el panel tiene «Exportar respaldo completo»", app.includes("Exportar respaldo completo"));
 check("el panel tiene «Restaurar respaldo»", app.includes("Restaurar respaldo"));
 check("app.js usa __C_BACKUP_CORE", app.includes("__C_BACKUP_CORE"));

@@ -363,6 +363,6 @@ const uniqSeeds = (n) => Array.from({ length: n }, (_, i) => "F" + String.fromCh
   const keyDefs = appSrc.match(/["']prefetch_done_prefixes_v2["']/g) || [];
   check("R18 S4: la clave v2 se define una sola vez en app.js", keyDefs.length, 1);
   check("R18 S4: app.js ya no usa la clave v1 como literal", /["']prefetch_done_prefixes["']/.test(appSrc), false);
-  check("R18 S3: DB_VERSION 3 con gnat_objects (keyPath objectId)", [/DB_VERSION\s*=\s*3\b/.test(appSrc), /createObjectStore\(\s*["']gnat_objects["']\s*,\s*\{\s*keyPath:\s*["']objectId["']/.test(appSrc)], [true, true]);
+  check("R18 S3: DB_VERSION 4 (gnat_history) con gnat_objects (keyPath objectId)", [/DB_VERSION\s*=\s*4\b/.test(appSrc), /createObjectStore\(\s*["']gnat_objects["']\s*,\s*\{\s*keyPath:\s*["']objectId["']/.test(appSrc)], [true, true]);
 }
 done();

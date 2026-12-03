@@ -49,6 +49,12 @@
     return lines;
   };
 
+  // R22 / S6 — línea «Historial de cambios»: cuántas entradas hay en el almacén aparte.
+  const describeHistory = (count) => ({
+    label: "Historial de cambios",
+    value: Number.isFinite(count) ? `${count} entrada(s)` : "no disponible"
+  });
+
   const groupPatchnotes = (list) => (Array.isArray(list) ? list : []).map((e) => ({
     version: String(e?.version ?? ""),
     fecha: String(e?.fecha ?? ""),
@@ -95,5 +101,5 @@
       .slice(0, top);
   };
 
-  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine, descriptionTypes };
+  window.__C_INFO_CORE = { formatBytes, idbLocationHint, describeStorage, groupPatchnotes, codeShapes, recoveryLine, descriptionTypes, describeHistory };
 })();

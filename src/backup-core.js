@@ -178,8 +178,9 @@
   const thousands = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
   const describeLastBackup = (rec) => {
     if (!rec || !rec.fecha) return "ninguno todavía";
-    const when = String(rec.fecha).slice(0, 16).replace("T", " ");
-    return `${when} UTC · ${thousands(Number(rec.registros) || 0)} registros${rec.carpeta ? ` · ${rec.carpeta}` : ""}`;
+    // El formato de fecha (DD-MM-AAAA HH:MM, hora local) tiene un solo dueño: history-core.
+    const when = window.__C_HISTORY.formatDate(rec.fecha) || "fecha desconocida";
+    return `${when} · ${thousands(Number(rec.registros) || 0)} registros${rec.carpeta ? ` · ${rec.carpeta}` : ""}`;
   };
 
   window.__C_BACKUP_CORE = {

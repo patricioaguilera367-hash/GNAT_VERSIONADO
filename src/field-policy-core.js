@@ -24,6 +24,7 @@
     syncNote: policy("A", "string", "Nota que deja la sincronización."),
     sseeCode: policy("A", "string", "Código de subestación que informa GNAT; se llena a mano si GNAT no lo trae.", { rule: "field" }),
     geometry: policy("A", "array", "Coordenada del punto: GNAT manda a <= 1 m, sobre eso es discrepancia.", { rule: "coordinate" }),
+    fieldMeta: policy("A", "object", "Procedencia de cada campo: { campo: { origin: user|gnat|import|app, at: ISO } }."),
     // B
     bloqueId: policy("B", "string", "Zona principal: se asigna por acción de la app.", { syncMayWrite: false }),
     bloques: policy("B", "array", "Zonas del punto: se asignan por acción de la app.", { syncMayWrite: false }),
@@ -32,6 +33,7 @@
     tipo: policy("B", "string", "Tipo de punto: acción de la app.", { syncMayWrite: false }),
     aperturasIds: policy("B", "array", "Aperturas asociadas al poste: acción de la app.", { syncMayWrite: false }),
     // C
+    coordConfirmed: policy("C", "boolean", "El usuario confirmó la coordenada del punto; la sincronización no la mueve."),
     numero: policy("C", "any", "Número libre del usuario."),
     observaciones: policy("C", "string", "Observaciones libres."),
     codigoTerreno: policy("C", "string", "Código de terreno libre."),

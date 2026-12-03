@@ -72,6 +72,9 @@
 
   const ICONS = window.__C_ICONS || { svg: () => "", setIconBtn: (d, b, i, l) => { b.textContent = l || ""; return b; } };
   const CAT = window.__C_CATALOGS;
+  const FPOL = window.__C_FIELD_POLICY;
+  const RECON = window.__C_RECONCILE;
+  const HIST = window.__C_HISTORY;
   const {
     HIGH_CONTRAST_PALETTE, DEFAULT_SUPERVISORS, LEGACY_COLOR_TO_SUP,
     PROTECTION_TYPES, EPT_TYPES, EQUIPMENT_TYPES,
@@ -116,9 +119,6 @@
   const ZONE_D_COLOR = "#7F1D1D"; // rojo oscuro: no puede empatar con OPENING_COLOR
   const UNASSIGNED_ZONE_COLOR = "#475569";
   const UMBRAL_ETIQUETA = 25;
-  // Tolerancia para decir "esta coordenada es este punto": 150 m cubre el redondeo de
-  // la planilla y sigue distinguiendo dos postes distintos.
-  const COORD_MATCH_METERS = 150;
   // S16: una sola definición de columnas. El <colgroup>, el encabezado y cada fila
   // salen de esta lista, así el ancho de una columna no se declara dos veces y no
   // puede diferir entre encabezado y cuerpo.
@@ -376,7 +376,7 @@
   // 4. ALMACENAMIENTO LOCAL (IndexedDB: Proyectos + Catálogo GNAT Persistente)
   // =========================================================================
   const DB_NAME = "CentralityLocalV10";
-  const DB_VERSION = 3;
+  const DB_VERSION = 4;
 
   function openDB() {
     return new Promise((resolve, reject) => {
@@ -396,10 +396,159 @@
         if (!db.objectStoreNames.contains("gnat_objects")) {
           db.createObjectStore("gnat_objects", { keyPath: "objectId" });
         }
+        // R22 / S6: historial de cambios (v4). Almacén aparte: el respaldo lo enumera solo.
+        if (!db.objectStoreNames.contains("gnat_history")) {
+          db.createObjectStore("gnat_history", { keyPath: "id" });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
+  }
+
+  // =========================================================================
+  // R22 — Procedencia, regla única de sincronización e historial de cambios.
+  // La política, la regla y el registro viven en módulos puros sobre window (field-policy-core,
+  // reconcile-core, history-core); acá sólo se aplican a los puntos. Una regla, un dueño:
+  // reconcileField (campos) y applyGnatCoordinate (coordenada) son las únicas puertas por las
+  // que GNAT escribe un punto, y markFields es el único escritor de fieldMeta.
+  // =========================================================================
+  const EDIT_FIELDS = ["numero", "rolPT", "codigo", "sseeCode", "codigoTerreno", "estadoEjec", "tipo", "proteccionTipo", "eptTipo", "tipoEquipo", "accionPT", "observaciones"];
+  const SYNC_FIELDS = ["codigo", "sseeCode", "proteccionTipo", "tipoEquipo", "eptTipo", "tipo", "geometry"];
+  let historyWarned = false;
+
+  function stripSsee(v) {
+    return String(v ?? "").replace(/^SSEE\s+/i, "").trim();
+  }
+
+  // Procedencia (S1): quién fijó cada campo y cuándo. origin: user | gnat | import | app.
+  function markFields(f, fields, origin) {
+    const at = new Date().toISOString();
+    const next = { ...(f.get("fieldMeta") || {}) };
+    for (const k of fields) next[k] = { origin, at };
+    f.set("fieldMeta", next);
+  }
+
+  // S3: la regla de campo. source: "gnat" (puede actualizar y registrar discrepancia) o cualquier otro
+  // origen (una carga o una inferencia sólo llena un vacío). Devuelve la discrepancia o null.
+  function reconcileField(f, field, incoming, source) {
+    if (FPOL.policyOf(field)?.rule !== "field") throw new Error(`reconcileField: ${field} no tiene regla "field" en la política`);
+    const cmp = field === "sseeCode" ? stripSsee : (v) => v;
+    const d = RECON.decideField({ current: cmp(f.get(field)), currentOrigin: f.get("fieldMeta")?.[field]?.origin || "", gnatValue: cmp(incoming) });
+    const fromGnat = source === "gnat";
+    if (d.action === "adopt-gnat" || (d.action === "update-gnat" && fromGnat)) {
+      f.set(field, incoming);
+      markFields(f, [field], source);
+      return null;
+    }
+    if (d.action === "keep-user" && fromGnat) return { field, current: f.get(field), gnat: incoming };
+    return null;
+  }
+
+  // La discrepancia de campo queda en el punto (gnatMeta.fieldDiscrepancies), una por campo.
+  function noteFieldDiscrepancy(f, d) {
+    const gm = { ...(f.get("gnatMeta") || {}) };
+    gm.fieldDiscrepancies = [...(gm.fieldDiscrepancies || []).filter((x) => x.field !== d.field), d];
+    f.set("gnatMeta", gm);
+  }
+
+  // Único escritor de la geometría de un punto que viene de una decisión (con su procedencia).
+  function setCoordinate(f, lonlat, origin) {
+    f.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(lonlat, map.getView().getProjection())));
+    markFields(f, ["geometry"], origin);
+  }
+
+  // S2: <= 1 m manda GNAT; > 1 m no se mueve nada (discrepancia); confirmada por el usuario, nunca se mueve.
+  function applyGnatCoordinate(f, gnatLonLat) {
+    const g = f.getGeometry();
+    const userLonLat = g ? ol.proj.toLonLat(g.getCoordinates(), map.getView().getProjection()) : null;
+    const decision = RECON.decideCoordinate({ userLonLat, gnatLonLat, confirmed: f.get("coordConfirmed") === true });
+    if (decision.action === "adopt-gnat") setCoordinate(f, gnatLonLat, "gnat");
+    return decision;
+  }
+
+  function lonLatOf(f) {
+    const g = f.getGeometry();
+    if (!g) return "";
+    const ll = ol.proj.toLonLat(g.getCoordinates(), map.getView().getProjection());
+    return [Number(ll[0].toFixed(7)), Number(ll[1].toFixed(7))];
+  }
+
+  function snapPoint(f, fields) {
+    const snap = {};
+    for (const k of fields) {
+      const v = k === "geometry" ? lonLatOf(f) : f.get(k);
+      snap[k] = v === undefined || v === null ? "" : JSON.parse(JSON.stringify(v));
+    }
+    return snap;
+  }
+
+  // Observación automática (S6): marcada como tal, con la fecha en el formato del proyecto.
+  function appendAutoObservation(f, obs) {
+    const cur = Array.isArray(f.get("observaciones")) ? f.get("observaciones") : [];
+    f.set("observaciones", [...cur, { text: obs.text, at: HIST.formatDate(new Date().toISOString()), auto: true }]);
+  }
+
+  // Un fallo del historial nunca rompe la edición: se registra y se avisa UNA vez por sesión.
+  function warnHistoryFailure(err) {
+    console.warn("historial: no se pudo guardar", err);
+    if (!historyWarned) {
+      historyWarned = true;
+      showToast("No se pudo guardar el historial de cambios; la edición sí se aplicó.", true);
+    }
+  }
+
+  // Todas las entradas de una acción, en una sola transacción.
+  async function dbPutHistory(entries) {
+    if (!entries.length) return;
+    try {
+      const db = await openDB();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction("gnat_history", "readwrite");
+        const store = tx.objectStore("gnat_history");
+        for (const e of entries) store.put(e);
+        tx.oncomplete = resolve;
+        tx.onerror = tx.onabort = () => reject(tx.error || new Error("transacción abortada"));
+      });
+    } catch (err) {
+      warnHistoryFailure(err);
+    }
+  }
+
+  // Foto de los campos antes de la acción; commit() compara, escribe el lote, marca la procedencia de lo
+  // que cambió y agrega la observación automática si cambió el código. Devuelve las entradas.
+  function beginHistory(feats, fields) {
+    const before = [];
+    try {
+      for (const f of feats) before.push([f, snapPoint(f, fields)]);
+    } catch (err) {
+      warnHistoryFailure(err);
+    }
+    return {
+      commit(meta) {
+        const entries = [];
+        try {
+          const batchId = meta.batchId || HIST.batchId({ kind: "accion" });
+          const at = new Date();
+          for (const [f, prev] of before) {
+            if (fields.includes("codigo")) {
+              const obs = HIST.codeChangeObservation(prev.codigo, f.get("codigo"));
+              if (obs) appendAutoObservation(f, obs);
+            }
+            const mine = HIST.diffToEntries({
+              before: prev, after: snapPoint(f, fields), fields,
+              meta: { pointId: String(f.get("id")), pointCode: getPointCode(f), origin: meta.origin, action: meta.action, batchId, at }
+            });
+            if (mine.length) markFields(f, mine.map((e) => e.field), meta.origin);
+            entries.push(...mine);
+          }
+          void dbPutHistory(entries);
+        } catch (err) {
+          warnHistoryFailure(err);
+        }
+        return entries;
+      }
+    };
   }
 
   async function dbGetGnatCache(code) {
@@ -581,6 +730,8 @@
         proteccionTipo: String(f.get("proteccionTipo") || ""),
         eptTipo: String(f.get("eptTipo") || ""),
         gnatMeta: f.get("gnatMeta") || null,
+        fieldMeta: f.get("fieldMeta") || {},
+        coordConfirmed: f.get("coordConfirmed") === true,
         syncNote: String(f.get("syncNote") || ""),
         observaciones: Array.isArray(f.get("observaciones")) ? f.get("observaciones") : [],
         colorPersonalizado: String(f.get("colorPersonalizado") || "")
@@ -1972,7 +2123,7 @@
   // =========================================================================
   // 9. ALGORITMO INTERACTIVO DE RED MT: TRAMOS A->B, APERTURAS Y REMATES
   // =========================================================================
-  function upsertPointOnMap({ codigo, codigoTerreno = "", numero = null, lonlat = null, tipo = "PUNTO", bloqueId = "D", bloques = ["D"], tipoEquipo = "", proteccionTipo = "", eptTipo = "", rolPT = "", accionPT = "", esRemate = false, esIntermedio = false, sseeCode = "", estadoEjec = "pendiente", observaciones = null, syncStatus = "ok", syncNote = "", gnatMeta = null }) {
+  function upsertPointOnMap({ codigo, codigoTerreno = "", numero = null, lonlat = null, tipo = "PUNTO", bloqueId = "D", bloques = ["D"], tipoEquipo = "", proteccionTipo = "", eptTipo = "", rolPT = "", accionPT = "", esRemate = false, esIntermedio = false, sseeCode = "", estadoEjec = "pendiente", observaciones = null, syncStatus = "ok", syncNote = "", gnatMeta = null, origin = "import" }) {
     const cleanCode = String(codigo || "").trim().toUpperCase();
     const cleanTer = String(codigoTerreno || "").trim().toUpperCase();
     const proj = map.getView().getProjection();
@@ -1999,17 +2150,33 @@
     });
 
     if (existing) {
-      if (hasCoords) existing.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(lonlat, proj)));
-      if (cleanCode && cleanCode !== "SIN CÓDIGO" && getPointCode(existing) === "Sin código") existing.set("codigo", cleanCode);
+      // Qué dato manda lo decide reconcile-core (una sola regla): lo de GNAT pasa por applyGnatCoordinate
+      // y reconcileField; una carga del usuario sólo reemplaza la coordenada y llena vacíos.
+      let coordDiscrepancy = null;
+      if (hasCoords) {
+        if (origin === "gnat") {
+          const dec = applyGnatCoordinate(existing, lonlat);
+          if (dec.discrepancy) coordDiscrepancy = { ...dec.discrepancy, gnatLonLat: lonlat };
+        } else {
+          setCoordinate(existing, lonlat, origin);
+        }
+      }
+      if (cleanCode && cleanCode !== "SIN CÓDIGO" && getPointCode(existing) === "Sin código") { existing.set("codigo", cleanCode); markFields(existing, ["codigo"], origin); }
       if (cleanTer && !existing.get("codigoTerreno")) existing.set("codigoTerreno", cleanTer);
       if (Number.isFinite(Number(numero)) && Number(numero) > 0) existing.set("numero", Number(numero));
-      if (tipoEquipo && !existing.get("tipoEquipo")) existing.set("tipoEquipo", tipoEquipo);
       if (esRemate) { existing.set("esRemate", true); existing.set("esIntermedio", false); }
-      if (sseeCode && !existing.get("sseeCode")) existing.set("sseeCode", sseeCode);
-      const effProt = proteccionTipo || mapProtectionFromText(tipoEquipo) || (sseeCode ? "DF_XS" : "");
-      if (effProt && !existing.get("proteccionTipo")) existing.set("proteccionTipo", effProt);
-      if (eptTipo && !existing.get("eptTipo")) existing.set("eptTipo", eptTipo);
       if (gnatMeta) existing.set("gnatMeta", gnatMeta);
+      const effProt = proteccionTipo || mapProtectionFromText(tipoEquipo) || (sseeCode ? "DF_XS" : "");
+      const incoming = [
+        ["tipoEquipo", tipoEquipo, origin],
+        ["sseeCode", sseeCode, origin],
+        ["proteccionTipo", effProt, proteccionTipo ? origin : "app"],
+        ["eptTipo", eptTipo, origin]
+      ];
+      for (const [field, value, source] of incoming) {
+        const disc = reconcileField(existing, field, value, source);
+        if (disc) noteFieldDiscrepancy(existing, disc);
+      }
       if (syncNote !== undefined && syncNote !== "") existing.set("syncNote", syncNote);
       if (estadoEjec && estadoEjec !== "pendiente") existing.set("estadoEjec", estadoEjec);
       if (Array.isArray(observaciones) && observaciones.length) {
@@ -2017,6 +2184,10 @@
         existing.set("observaciones", [...curObs, ...observaciones]);
       }
       if (syncStatus) existing.set("syncStatus", syncStatus);
+      if (coordDiscrepancy) {
+        existing.set("gnatMeta", { ...(existing.get("gnatMeta") || {}), discrepancy: coordDiscrepancy });
+        existing.set("syncStatus", "mismatch");
+      }
       if (bloqueId && !existing.get("bloqueId")) existing.set("bloqueId", bloqueId);
       const curBloques = Array.isArray(existing.get("bloques")) ? existing.get("bloques") : [];
       const cleanBloques = (bloques || []).filter(Boolean);
@@ -2053,6 +2224,7 @@
       observaciones: Array.isArray(observaciones) ? observaciones : [],
       syncStatus: syncStatus || (hasCoords ? "ok" : "loading")
     });
+    markFields(feat, ["tipoEquipo", "sseeCode", "proteccionTipo", "eptTipo", "geometry"].filter((k) => (k === "geometry" ? hasCoords : feat.get(k))), origin);
     state.points.push(feat);
     return feat;
   }
@@ -2196,14 +2368,20 @@
         graphNodeMap.set(nodeCode, { code: nodeCode, lonlat: cur.lonlat, coci3f: neighborhood.coci3f, sseeCode: sseeTag });
 
         const existingPt = state.points.find(f => getPointCode(f).toUpperCase() === nodeCode);
-        if (existingPt && sseeTag && !existingPt.get("sseeCode")) existingPt.set("sseeCode", sseeTag);
+        if (existingPt && sseeTag) {
+          const disc = reconcileField(existingPt, "sseeCode", sseeTag, "gnat");
+          if (disc) noteFieldDiscrepancy(existingPt, disc);
+        }
 
         if (isOpening) {
           boundaryNodeIds.add(cur.id);
           const eqName = lineDevicesHere[0]?.type || lineDevicesHere[0]?.display || "Apertura MT";
           const realSt = lineDevicesHere[0]?.realState ? ` (${lineDevicesHere[0].realState})` : "";
           if (nearExistingOpening) {
-            if (eqName && !nearExistingOpening.get("tipoEquipo")) nearExistingOpening.set("tipoEquipo", eqName);
+            if (eqName) {
+              const disc = reconcileField(nearExistingOpening, "tipoEquipo", eqName, "gnat");
+              if (disc) noteFieldDiscrepancy(nearExistingOpening, disc);
+            }
           } else {
             upsertPointOnMap({
               codigo: nodeCode,
@@ -2211,7 +2389,8 @@
               tipo: "APERTURA",
               bloqueId: "D",
               bloques: ["D"],
-              tipoEquipo: eqName
+              tipoEquipo: eqName,
+              origin: "gnat"
             });
           }
           if (!discoveredOpenings.some(x => x.code === nodeCode)) {
@@ -2266,7 +2445,7 @@
               if (otherHint && knownOpenings.has(otherHint)) {
                 boundaryNodeIds.add(nbNode.id);
                 nodeMeta.set(nbNode.id, { code: otherHint, lonlat: nextLL, sseeCode: "", coci3f: null, isOpening: true, isSeed: false });
-                upsertPointOnMap({ codigo: otherHint, lonlat: nextLL, tipo: "APERTURA", bloqueId: "D", bloques: ["D"], tipoEquipo: "Apertura MT (PT)" });
+                upsertPointOnMap({ codigo: otherHint, lonlat: nextLL, tipo: "APERTURA", bloqueId: "D", bloques: ["D"], tipoEquipo: "Apertura MT (PT)", origin: "gnat" });
                 if (!discoveredOpenings.some(x => x.code === otherHint)) {
                   discoveredOpenings.push({ code: otherHint, equipo: "Apertura MT (PT)", lonlat: nextLL });
                 }
@@ -2295,7 +2474,8 @@
             bloqueId: "D",
             bloques: ["D"],
             esRemate: true,
-            sseeCode: meta.sseeCode || ""
+            sseeCode: meta.sseeCode || "",
+            origin: "gnat"
           });
           if (!discoveredRemates.includes(meta.code)) discoveredRemates.push(meta.code);
         }
@@ -3449,7 +3629,7 @@
             ev.stopPropagation();
             for (const gn of interNodes) {
               if (!state.selectedIntermedios.has(gn.code)) continue;
-              upsertPointOnMap({ codigo: gn.code, lonlat: gn.lonlat, tipo: "PUNTO", bloqueId: "D", bloques: ["D"], esIntermedio: true, sseeCode: gn.sseeCode || "" });
+              upsertPointOnMap({ codigo: gn.code, lonlat: gn.lonlat, tipo: "PUNTO", bloqueId: "D", bloques: ["D"], esIntermedio: true, sseeCode: gn.sseeCode || "", origin: "gnat" });
               state.selectedIntermedios.delete(gn.code);
             }
             markDirty();
@@ -3568,6 +3748,7 @@
   function assignZoneToIndices(indices, zoneId, additive = true) {
     if (!indices.length) return;
     pushUndoSnapshot("Cambio de zona");
+    const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["bloqueId", "bloques"]);
     for (const idx of indices) {
       const f = state.points[idx];
       if (!f) continue;
@@ -3581,6 +3762,7 @@
         f.set("bloques", next);
       }
     }
+    hist.commit({ origin: "user", action: "Cambio de zona" });
     styleCache = new WeakMap();
     markDirty();
     refreshAll();
@@ -3601,12 +3783,36 @@
     refreshAll();
   }
 
+  // Historial del color: un arrastre del selector es UNA acción (un lote, una entrada por punto) que se
+  // escribe al terminar de arrastrar, no una por cada movimiento.
+  let colorHistory = null;
+  function flushColorHistory() {
+    if (!colorHistory) return;
+    const { hist, timer } = colorHistory;
+    colorHistory = null;
+    w.clearTimeout(timer);
+    hist.commit({ origin: "user", action: "Cambio de color" });
+  }
+
+  function assignColorWithHistory(indices, hexColor, live = false) {
+    if (!indices.length) return;
+    if (!live || !colorHistory) {
+      flushColorHistory();
+      colorHistory = { hist: beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["colorPersonalizado"]), timer: null };
+    }
+    assignCustomColorToIndices(indices, hexColor, live);
+    w.clearTimeout(colorHistory.timer);
+    colorHistory.timer = w.setTimeout(flushColorHistory, 600);
+  }
+
   function assignSupervisorToIndices(indices, supId) {
     if (supId !== "default") state.multiSupervisorEnabled = true;
+    const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["supervisorId"]);
     for (const idx of indices) {
       const f = state.points[idx];
       if (f) f.set("supervisorId", supId);
     }
+    hist.commit({ origin: "user", action: "Cambio de supervisor" });
     styleCache = new WeakMap();
     markDirty();
     refreshAll();
@@ -3724,10 +3930,12 @@
   function assignStatusToIndices(indices, statusId) {
     if (!indices.length || !state.statuses.has(statusId)) return;
     pushUndoSnapshot("Cambio de estado");
+    const hist = beginHistory(indices.map((i) => state.points[i]).filter(Boolean), ["estadoEjec"]);
     for (const idx of indices) {
       const f = state.points[idx];
       if (f) f.set("estadoEjec", statusId);
     }
+    hist.commit({ origin: "user", action: "Cambio de estado" });
     markDirty();
     refreshAll();
     showToast(`Estado "${state.statuses.get(statusId).name}" asignado a ${indices.length} elemento(s).`);
@@ -4152,7 +4360,7 @@
       };
 
       const bColor = el("button", "pop-item", "🎨 Color de referencia (opcional) ▾", pop);
-      bColor.onclick = () => openColorPickerPopover(bColor, "#00C853", (c, live) => assignCustomColorToIndices(selectedVisibleIndices(), c, live), true, true);
+      bColor.onclick = () => openColorPickerPopover(bColor, "#00C853", (c, live) => assignColorWithHistory(selectedVisibleIndices(), c, live), true, true);
 
       el("div", "pop-sep", null, pop);
       el("div", "pop-title", "Responsable (opcional)", pop);
@@ -4190,7 +4398,9 @@
       const bToggleType = el("button", "pop-item", f.get("tipo") === "APERTURA" ? "🔄 Convertir en Poste normal" : "✕ Marcar como Apertura (✕)", pop);
       bToggleType.onclick = () => {
         closePopover();
+        const hist = beginHistory([f], ["tipo"]);
         f.set("tipo", f.get("tipo") === "APERTURA" ? "PUNTO" : "APERTURA");
+        hist.commit({ origin: "user", action: "Cambio de tipo" });
         styleCache = new WeakMap();
         markDirty();
         refreshAll();
@@ -4200,7 +4410,7 @@
       bZone.onclick = () => openAssignZonePopover(bZone);
 
       const bColor = el("button", "pop-item", "🎨 Color de referencia ▾", pop);
-      bColor.onclick = () => openColorPickerPopover(bColor, getPointColor(f), (c, live) => assignCustomColorToIndices(selectedVisibleIndices(), c, live), false, true);
+      bColor.onclick = () => openColorPickerPopover(bColor, getPointColor(f), (c, live) => assignColorWithHistory(selectedVisibleIndices(), c, live), false, true);
 
       el("div", "pop-sep", null, pop);
       const bDel = el("button", "pop-item", "🗑 Eliminar", pop);
@@ -4879,7 +5089,8 @@
         bloqueId: selZone.value,
         bloques: selZone.value ? [selZone.value] : [],
         sseeCode: detectedSsee,
-        proteccionTipo: detectedProtId
+        proteccionTipo: detectedProtId,
+        origin: "user"
       });
       if (forceOpening && state.pendingLinkIndices.length) {
         const newId = String(feat.get("id"));
@@ -5056,6 +5267,8 @@
         proteccionTipo: String(r.proteccionTipo || mapProtectionFromText(r.tipoEquipo) || (r.sseeCode ? "DF_XS" : "")),
         eptTipo: String(r.eptTipo || (/ept/i.test(r.tipoEquipo || "") ? r.tipoEquipo : "")),
         gnatMeta: r.gnatMeta || null,
+        fieldMeta: r.fieldMeta && typeof r.fieldMeta === "object" ? r.fieldMeta : {},
+        coordConfirmed: Boolean(r.coordConfirmed),
         syncNote: String(r.syncNote || ""),
         observaciones: Array.isArray(r.observaciones) ? r.observaciones : [],
         syncStatus: r.syncNote ? "mismatch" : "ok",
@@ -5760,7 +5973,7 @@
 
     const INFO = window.__C_INFO_CORE;
     const stores = {};
-    for (const name of ["projects", "settings", "gnat_catalog", "gnat_objects"]) stores[name] = "?";
+    for (const name of ["projects", "settings", "gnat_catalog", "gnat_objects", "gnat_history"]) stores[name] = "?";
     try {
       const db = await openDB();
       await Promise.all(Object.keys(stores).map((name) => new Promise((resolve) => {
@@ -5813,6 +6026,7 @@
         title: "Almacenamiento (IndexedDB)",
         lines: [
           ...INFO.describeStorage({ dbName: DB_NAME, dbVersion: DB_VERSION, stores, usage, quota, origin }),
+          INFO.describeHistory(stores.gnat_history),
           { label: "Navegador", value: browser },
           { label: "Ruta habitual", value: INFO.idbLocationHint(origin, browser) },
           { label: "Nota", value: "ruta habitual según el navegador; la extensión no puede leer el perfil" }
@@ -6023,8 +6237,8 @@
           bDev.style.cssText = "padding:2px 7px;font-size:10.5px;";
           bDev.title = `Ubicar ✕ exactamente sobre: ${d.display}`;
           bDev.onclick = () => {
-            const proj = map.getView().getProjection();
-            f.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(d.lonlat, proj)));
+            const hist = beginHistory([f], ["geometry", "proteccionTipo"]);
+            setCoordinate(f, d.lonlat, "user");
             if (d.protId) {
               f.set("proteccionTipo", d.protId);
               if (selProt) selProt.value = d.protId;
@@ -6033,9 +6247,12 @@
             gm.gnatLonLat = d.lonlat;
             gm.lockedDeviceId = d.surrogateId || 0;
             gm.distMeters = 0;
+            gm.discrepancy = null;
             f.set("gnatMeta", gm);
             f.set("syncNote", "");
             f.set("syncStatus", "ok");
+            f.set("coordConfirmed", true); // el usuario eligió: la sincronización ya no la mueve
+            hist.commit({ origin: "user", action: "Ubicar sobre un equipo de GNAT" });
             ensureVectorLayer();
             markDirty();
             refreshAll();
@@ -6052,9 +6269,11 @@
           const bSnap = el("button", "btn-outline", "Usar coord. GNAT", alertBox);
           bSnap.style.cssText = "padding:2px 7px;font-size:10px;white-space:nowrap;";
           bSnap.onclick = () => {
-            const proj = map.getView().getProjection();
-            f.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(gm.gnatLonLat, proj)));
-            gm.distMeters = 0; f.set("gnatMeta", gm); f.set("syncNote", ""); f.set("syncStatus", "ok");
+            const hist = beginHistory([f], ["geometry"]);
+            setCoordinate(f, gm.gnatLonLat, "user");
+            gm.distMeters = 0; gm.discrepancy = null; f.set("gnatMeta", gm); f.set("syncNote", ""); f.set("syncStatus", "ok");
+            f.set("coordConfirmed", true); // el usuario eligió: la sincronización ya no la mueve
+            hist.commit({ origin: "user", action: "Usar la coordenada de GNAT" });
             ensureVectorLayer(); markDirty(); refreshAll(); renderMetaCard();
             showToast("Coordenada ajustada al poste real en GNAT.");
           };
@@ -6131,7 +6350,7 @@
       }
       for (const o of [...localObs].reverse()) {
         const it = el("div", "obs-item", null, obsList);
-        el("div", "obs-date", o.at || "", it);
+        el("div", "obs-date", (o.at || "") + (o.auto ? " · automática" : ""), it);
         el("div", "", o.text || "", it);
       }
     };
@@ -6144,7 +6363,7 @@
     const pushObs = () => {
       const txt = inpObs.value.trim();
       if (!txt) return;
-      const stamp = new Date().toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" });
+      const stamp = HIST.formatDate(new Date().toISOString());
       localObs.push({ text: txt, at: stamp });
       inpObs.value = "";
       renderObs();
@@ -6160,6 +6379,7 @@
     bSave.onclick = () => {
       pushObs();
       pushUndoSnapshot(`Editar ${getPointCode(f)}`);
+      const hist = beginHistory([f], EDIT_FIELDS);
       const prevProt = String(f.get("proteccionTipo") || "");
       const prevSsee = String(f.get("sseeCode") || "");
       if (Number(inpNum.value) > 0) f.set("numero", Number(inpNum.value));
@@ -6176,6 +6396,7 @@
       f.set("tipoEquipo", selEpt.value || (PROTECTION_TYPES.find(p => p.id === chosenProt)?.short || ""));
       f.set("accionPT", inpAccion.value.trim());
       f.set("observaciones", localObs);
+      hist.commit({ origin: "user", action: "Edición de punto" });
       styleCache = new WeakMap();
       markDirty();
       refreshAll();
@@ -6233,8 +6454,18 @@
       .sort((a, b) => a.meters - b.meters)[0];
   }
 
-  async function syncSinglePointWithGnat(f, force = false) {
+  // El historial de una sincronización: lo que GNAT cambió en el punto (un lote por corrida del drain).
+  async function syncSinglePointWithGnat(f, force = false, batchId = "") {
     if (!f) return false;
+    const hist = beginHistory([f], SYNC_FIELDS);
+    try {
+      return await reconcilePointWithGnat(f, force);
+    } finally {
+      hist.commit({ origin: "gnat", action: "Sincronización con GNAT", batchId });
+    }
+  }
+
+  async function reconcilePointWithGnat(f, force) {
     if (!force && f.get("syncStatus") === "cancelled") return false;
     const prevStatus = f.get("syncStatus");
     f.set("syncStatus", "loading");
@@ -6246,6 +6477,7 @@
     const existingLL = hasExistingGeom ? ol.proj.toLonLat(f.getGeometry().getCoordinates(), proj) : null;
     const notes = [];
     let snappedToGnat = false;
+    const fieldDisc = []; // S3: el valor del usuario se queda y GNAT difiere
 
     try {
       const isApPoint = (f.get("tipo") || "PUNTO") === "APERTURA";
@@ -6255,7 +6487,10 @@
       const hitPole = (code && code !== "SIN CÓDIGO")
         ? await resolveCodeInGnat(code, true, isApPoint, { preferredProt: userProtPref, nearLonLat: existingLL, returnAllDevices: isApPoint, lockedDeviceId: lockedDevId })
         : null;
-      if (isApPoint && hitPole?.protId && !userProtPref) f.set("proteccionTipo", hitPole.protId);
+      if (isApPoint && hitPole?.protId) {
+        const disc = reconcileField(f, "proteccionTipo", hitPole.protId, "gnat");
+        if (disc) fieldDisc.push(disc);
+      }
       if (f.get("syncStatus") === "cancelled") return false;
       const hitSsee = (sseeRaw && sseeRaw !== code) ? await resolveCodeInGnat(sseeRaw, true, false, { preferSsee: true, nearLonLat: existingLL || hitPole?.lonlat || null }) : null;
       if (f.get("syncStatus") === "cancelled") return false;
@@ -6281,13 +6516,17 @@
           notes.push(nearPole
             ? `Código ${code} no encontrado en GNAT (en esta coord. figura ${nearPole}) — verificar.`
             : `Código ${code || sseeRaw} no encontrado en GNAT.`);
-          if (nearSsee && !f.get("sseeCode")) f.set("sseeCode", `SSEE ${nearSsee}`);
-          if (nearSsee && !f.get("proteccionTipo")) f.set("proteccionTipo", "DF_XS");
+          if (nearSsee) {
+            const disc = reconcileField(f, "sseeCode", `SSEE ${nearSsee}`, "gnat");
+            if (disc) fieldDisc.push(disc);
+            reconcileField(f, "proteccionTipo", "DF_XS", "app");
+          }
           f.set("gnatMeta", {
             poleCode: nearPole,
             sseeCode: nearSsee ? `SSEE ${nearSsee}` : "",
             coci3f: nb.coci3f,
             deviceDisplay: nearDev ? `${nearDev.type}${nearDev.realState ? " · " + nearDev.realState : ""}` : "",
+            fieldDiscrepancies: fieldDisc,
             syncedAt: new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })
           });
           f.set("syncNote", notes.join(" "));
@@ -6307,31 +6546,33 @@
       // Avisos que NO son una inconsistencia del punto: se muestran, pero no lo marcan en rojo.
       const infoNotes = [];
 
-      // Validar la coordenada ingresada contra los dos nombres del punto: <= 150 m del
-      // poste o de la S/E es el mismo punto, y el pin se ajusta al que coincide. Si no
-      // coincide con ninguno, la coordenada es el problema y el aviso da las dos
-      // distancias para poder descartar el nombre equivocado de un vistazo.
+      // La coordenada ingresada se mide contra los dos nombres del punto (poste y S/E) y decide
+      // reconcile-core (S2): a <= 1 m manda GNAT; a más NO se mueve nada, queda una discrepancia con la
+      // distancia (gnatMeta.discrepancy) y el punto en «mismatch»; una coordenada confirmada no se toca.
+      // El aviso da las dos distancias para poder descartar el nombre equivocado de un vistazo.
       let distMeters = 0;
-      if (locMatch && locMatch.meters <= COORD_MATCH_METERS) {
+      let coordDiscrepancy = null;
+      if (locMatch) {
         distMeters = locMatch.meters;
-        f.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(locHit.lonlat, proj)));
-        snappedToGnat = true;
-      } else if (locMatch) {
-        distMeters = locMatch.meters;
-        const measured = locCandidates
-          .map(c => `${c.label} ${c.hit.code} a ${Math.round(haversineMeters(existingLL, c.hit.lonlat))} m`)
-          .join(" y ");
-        notes.push(`Tu coord. Excel no coincide con GNAT: ${measured} — verificar la coordenada.`);
+        const dec = applyGnatCoordinate(f, locHit.lonlat);
+        if (dec.action === "adopt-gnat") {
+          snappedToGnat = true;
+        } else if (dec.discrepancy) {
+          const measured = locCandidates
+            .map(c => `${c.label} ${c.hit.code} a ${Math.round(haversineMeters(existingLL, c.hit.lonlat))} m`)
+            .join(" y ");
+          notes.push(`Tu coord. Excel no coincide con GNAT: ${measured} — verificar la coordenada.`);
+          coordDiscrepancy = { ...dec.discrepancy, gnatLonLat: locHit.lonlat };
+        }
       } else if (locHit) {
-        f.setGeometry(new ol.geom.Point(ol.proj.fromLonLat(locHit.lonlat, proj)));
-        snappedToGnat = true;
+        if (applyGnatCoordinate(f, locHit.lonlat).action === "adopt-gnat") snappedToGnat = true;
       } else {
         // Sólo se resolvió la S/E y no hay coordenada con la cual ubicar el punto.
         infoNotes.push(`Se ubicó la S/E ${primaryHit.code}; sin coordenada no hay dónde ubicar el punto.`);
       }
 
       // 2. Rescatar metadata técnica (S/E, COCI_3F kA, protecciones reales) en la coordenada exacta del poste en GNAT
-      const probeLL = (snappedToGnat || !existingLL) ? (locHit?.lonlat || existingLL || primaryHit.lonlat) : existingLL;
+      const probeLL = (snappedToGnat || !existingLL || coordDiscrepancy) ? (locHit?.lonlat || existingLL || primaryHit.lonlat) : existingLL;
       const nb = await inspectPoleNeighborhoodInGnat(primaryHit.code, probeLL, [], true);
       if (f.get("syncStatus") === "cancelled") return snappedToGnat;
 
@@ -6343,17 +6584,21 @@
       }
       const foundSsee = (nb.sseeList[0] || sseeRaw || "").toUpperCase();
       const foundDev = nb.devices[0] || primaryHit.devices?.[0] || null;
-      if (foundSsee && !f.get("sseeCode")) f.set("sseeCode", `SSEE ${foundSsee}`);
+      if (foundSsee) {
+        const disc = reconcileField(f, "sseeCode", `SSEE ${foundSsee}`, "gnat");
+        if (disc) fieldDisc.push(disc);
+      }
 
       // Reconciliación automática S/E <-> Poste: si el usuario cargó el código de la S/E como código principal,
       // moverlo a Cód. S/E y promover el código real del poste (ej. F12810 -> Poste F731295 + SSEE F12810 + DF XS)
       const realPole = (nb.detectedPoleCode || "").toUpperCase();
       if (foundSsee && code === foundSsee) {
         // El código cargado es el de la S/E, no el de un poste: va al campo de S/E.
-        f.set("sseeCode", `SSEE ${foundSsee}`);
+        const disc = reconcileField(f, "sseeCode", `SSEE ${foundSsee}`, "gnat");
+        if (disc) fieldDisc.push(disc);
         if (realPole && realPole !== code) {
           f.set("codigo", realPole);
-          if (!f.get("proteccionTipo")) f.set("proteccionTipo", "DF_XS");
+          reconcileField(f, "proteccionTipo", "DF_XS", "app");
         } else {
           // Sin un poste distinto no se repite el código de la S/E en los dos campos (S7).
           f.set("codigo", "Sin código");
@@ -6367,9 +6612,10 @@
         || (foundSsee ? "DF_XS" : "");
 
       const userProt = String(f.get("proteccionTipo") || "");
-      if (!userProt && detectedProt) {
-        f.set("proteccionTipo", detectedProt);
-        if (["RC", "DBC", "DC", "DDFF", "SECC", "INT_MT"].includes(detectedProt) && !foundSsee) {
+      if (detectedProt) {
+        const disc = reconcileField(f, "proteccionTipo", detectedProt, (hitProt || foundDev) ? "gnat" : "app");
+        if (disc) fieldDisc.push(disc);
+        if (!userProt && ["RC", "DBC", "DC", "DDFF", "SECC", "INT_MT"].includes(detectedProt) && !foundSsee) {
           f.set("tipo", "APERTURA");
         }
       } else if (userProt && !detectedProt && !primaryHit.isOpeningDevice && userProt !== "DF_XS" && !userProt.endsWith("_BT")) {
@@ -6391,6 +6637,8 @@
           surrogateId: d.surrogateId || d.objectId || 0
         })) : [],
         distMeters: snappedToGnat ? 0 : distMeters,
+        discrepancy: coordDiscrepancy,
+        fieldDiscrepancies: fieldDisc,
         syncedAt: new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit" })
       });
       f.set("syncNote", [...notes, ...infoNotes].join(" "));
@@ -6440,6 +6688,7 @@
     renderSyncQueueBar();
 
     const touchedZones = new Set();
+    const batchId = HIST.batchId({ kind: "sync" }); // un lote por corrida del drain
     while (q.items.length > 0 && !q.paused && !q.cancelled) {
       const f = q.items.shift();
       if (!f || f.get("syncStatus") === "cancelled") {
@@ -6448,7 +6697,7 @@
         continue;
       }
       try {
-        const moved = await syncSinglePointWithGnat(f, false);
+        const moved = await syncSinglePointWithGnat(f, false, batchId);
         if (moved) {
           getPointZoneIds(f).forEach(z => touchedZones.add(z));
           ensureVectorLayer();
@@ -6716,7 +6965,7 @@
           const matchSt = [...state.statuses.values()].find(s => CAT.foldText(s.name) === CAT.foldText(stName));
           if (matchSt) estadoEjec = matchSt.id;
         }
-        const obsArr = obsText ? [{ text: obsText, at: new Date().toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" }) }] : [];
+        const obsArr = obsText ? [{ text: obsText, at: HIST.formatDate(new Date().toISOString()) }] : [];
 
         const feat = upsertPointOnMap({
           // El código de la S/E no se usa como código de poste: repetirlo en los dos
@@ -6901,7 +7150,8 @@
           tipo: isOp ? "APERTURA" : "PUNTO",
           bloqueId: isOp ? "D" : "T",
           bloques: [isOp ? "D" : "T"],
-          proteccionTipo: chosen.protId || ""
+          proteccionTipo: chosen.protId || "",
+          origin: "gnat"
         });
         searchInput.value = "";
         state.search = "";

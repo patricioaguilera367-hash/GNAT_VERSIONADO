@@ -40,6 +40,9 @@ if (core) {
     const many = Array.from({ length: 20 }, (_, i) => `X (T${String(i).padStart(2, "0")})`);
     check("R18: top 15", core.descriptionTypes(many).length === 15 && core.descriptionTypes([]).length === 0 && core.descriptionTypes(null).length === 0);
   }
+  // R22 / S6: línea «Historial de cambios» con la cantidad de entradas.
+  check("describeHistory(12) es «Historial de cambios» con la cantidad", typeof core.describeHistory === "function" && core.describeHistory(12).label === "Historial de cambios" && /12/.test(core.describeHistory(12).value), JSON.stringify(core.describeHistory && core.describeHistory(12)));
+  check("describeHistory(0) dice 0; sin dato no inventa un número", typeof core.describeHistory === "function" && /\b0\b/.test(core.describeHistory(0).value) && !/\d/.test(core.describeHistory("?").value), typeof core.describeHistory === "function" ? JSON.stringify([core.describeHistory(0), core.describeHistory("?")]) : "falta");
   check("formatBytes(0)", core.formatBytes(0) === "0 B", core.formatBytes(0));
   check("formatBytes(1023)", core.formatBytes(1023) === "1023 B", core.formatBytes(1023));
   check("formatBytes(1024)", core.formatBytes(1024) === "1.0 KB", core.formatBytes(1024));

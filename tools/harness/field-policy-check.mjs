@@ -29,9 +29,9 @@ if (!FP) finish();
 
 // Clases acordadas (T22a): A canónico GNAT, B asignaciones, C libres, D derivadas.
 const expectClass = {
-  A: ["gnatMeta", "syncStatus", "syncNote", "sseeCode", "geometry"],
+  A: ["gnatMeta", "syncStatus", "syncNote", "sseeCode", "geometry", "fieldMeta"],
   B: ["bloqueId", "bloques", "supervisorId", "estadoEjec", "tipo", "aperturasIds"],
-  C: ["numero", "observaciones", "codigoTerreno", "colorPersonalizado", "codigo", "rolPT", "accionPT", "esRemate", "esIntermedio"],
+  C: ["coordConfirmed", "numero", "observaciones", "codigoTerreno", "colorPersonalizado", "codigo", "rolPT", "accionPT", "esRemate", "esIntermedio"],
   H: ["proteccionTipo", "tipoEquipo", "eptTipo"],
   D: ["zona", "sup", "estado", "equipo", "dist", "coci"]
 };
