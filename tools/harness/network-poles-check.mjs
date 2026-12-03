@@ -188,4 +188,24 @@ if (need("networkPoleRow") && need("selectNetworkPoles")) {
   check("un solo chip «Postes de red (n)»", (appSrc.match(/Postes de red \(\$\{/g) || []).length, 1);
 }
 
+// ---- 10. R23·T23f: apagado por defecto en TODA entrada (la bandera no se guarda en el proyecto)
+{
+  const bodyOf = (name) => {
+    const i = appSrc.indexOf(name);
+    if (i < 0) return "";
+    const j = appSrc.indexOf("\n  function ", i + name.length);
+    return appSrc.slice(i, j < 0 ? undefined : j);
+  };
+  check("estado inicial: showNetworkPoles false", /showNetworkPoles:\s*false/.test(appSrc) && !/showNetworkPoles:\s*true/.test(appSrc), true);
+  check("la bandera no se guarda en el proyecto (nada la serializa)", /showNetworkPoles/.test(bodyOf("function serializeProjectPayload")), false);
+  const writes = appSrc.split("\n").filter((l) => /showNetworkPoles\s*=[^=]/.test(l)).map((l) => l.trim()).sort();
+  check("sólo se escribe: apagar al abrir/crear (load y preset) y el chip", writes, ["if (!undo) state.showNetworkPoles = false;", "state.showNetworkPoles = !state.showNetworkPoles;", "state.showNetworkPoles = false; // R23·T23f"].sort());
+  check("loadProjectData (abrir, reciente, importar, proyecto nuevo) apaga los postes de red", /if \(!undo\) state\.showNetworkPoles = false;/.test(bodyOf("function loadProjectData")), true);
+  check("deshacer no es abrir un proyecto: pasa { undo: true }", /loadProjectData\(last\.snap, \{ undo: true \}\)/.test(bodyOf("function performUndo")), true);
+  check("el preset de PT apaga los postes de red", /state\.showNetworkPoles = false/.test(bodyOf("async function loadPermitPresetData")), true);
+  check("tabla y mapa leen UN solo selector (getVisibleNetworkPoles)", (appSrc.match(/selectNetworkPoles\(/g) || []).length, 1);
+  const rowsOff = core.selectNetworkPoles([{ code: "FZ0001", lonlat: [-100.0, -20.0], sseeCode: "", coci3f: "" }], false, (r) => r);
+  check("con el chip apagado no hay filas de red", rowsOff, []);
+}
+
 finish();

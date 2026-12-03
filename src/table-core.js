@@ -212,5 +212,16 @@
     return Math.max(PANEL_MIN_WIDTH, Math.min(max, want));
   };
 
-  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH };
+  // R23·T23g — revertir el movimiento de vista causado por una fila. Funciones puras, único dueño.
+  // `viewReturn` = {idx, center, zoom, kind} o null. La vista guardada es siempre la previa al
+  // PRIMER movimiento de esa fila: sólo se guarda si no hay ya una guardada para el mismo idx.
+  const shouldSaveView = (viewReturn, idx) => !(viewReturn && viewReturn.idx === idx);
+  // Localizar la fila idx: si ya la centró esta acción (kind 'center') vuelve a la vista previa;
+  // si no, centra (y guarda la vista previa salvo que ya esté guardada para esa fila).
+  const decideLocate = (viewReturn, idx) => {
+    if (viewReturn && viewReturn.idx === idx && viewReturn.kind === 'center') return { action: 'revert', save: false };
+    return { action: 'center', save: shouldSaveView(viewReturn, idx) };
+  };
+
+  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH, decideLocate, shouldSaveView };
 })();

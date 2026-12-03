@@ -76,6 +76,16 @@ const source = [
   env.state.columnFilters = new Map([["sup", new Set(["otro"])]]);
   ok(api.matchesColumnFilters(apertura) === false, "un filtro que no incluye cc debe descartar la fila cc");
 
+  // R23·T23g: decisión pura de «localizar fila» (mira / Alt+clic) y de guardar la vista previa.
+  const { decideLocate, shouldSaveView } = window.__C_TABLE_CORE;
+  const J = (v) => JSON.stringify(v);
+  ok(typeof decideLocate === "function" && typeof shouldSaveView === "function", "table-core no exporta decideLocate/shouldSaveView");
+  ok(J(decideLocate(null, 3)) === J({ action: "center", save: true }), "sin vista guardada: centra y guarda = " + J(decideLocate(null, 3)));
+  ok(J(decideLocate({ idx: 3, kind: "center" }, 3)) === J({ action: "revert", save: false }), "misma fila ya centrada: revierte = " + J(decideLocate({ idx: 3, kind: "center" }, 3)));
+  ok(J(decideLocate({ idx: 3, kind: "pan" }, 3)) === J({ action: "center", save: false }), "misma fila tras paneo: centra SIN volver a guardar = " + J(decideLocate({ idx: 3, kind: "pan" }, 3)));
+  ok(J(decideLocate({ idx: 2, kind: "center" }, 3)) === J({ action: "center", save: true }), "otra fila: centra y guarda de nuevo = " + J(decideLocate({ idx: 2, kind: "center" }, 3)));
+  ok(shouldSaveView(null, 1) === true && shouldSaveView({ idx: 1, kind: "pan" }, 1) === false && shouldSaveView({ idx: 0, kind: "pan" }, 1) === true, "shouldSaveView: sólo guarda si no hay vista guardada de esa fila");
+
   window.__PROBE_RESULT = JSON.stringify({ modulo: "table-core", checks: fail.length === 0 ? "ok" : "fail", fail }, null, 2);
   `,
 ].join("\n;\n");

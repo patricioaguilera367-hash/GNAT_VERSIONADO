@@ -44,12 +44,16 @@ const r = (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y,
 const cs = getComputedStyle(grip);
 const gr = grip.getBoundingClientRect();
 const mid = sh.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2);
+const inter = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const wrapEl = sh.querySelector('.table-wrap'); const ctxEl = sh.querySelector('.ctx-bar');
+const overlapsTable = Boolean(wrapEl) && inter(gr, wrapEl.getBoundingClientRect());
+const overlapsBar = Boolean(ctxEl) && getComputedStyle(ctxEl).display !== 'none' && inter(gr, ctxEl.getBoundingClientRect());
 const fr = frame ? frame.getBoundingClientRect() : { x: 0, y: 0 };
-return { compact: ${compact}, iframeOffset: { x: fr.x, y: fr.y }, drawer: r(drawer), grip: r(grip),
+return { compact: ${compact}, overlapsTable, overlapsBar, wrap: wrapEl ? r(wrapEl) : null, iframeOffset: { x: fr.x, y: fr.y }, drawer: r(drawer), grip: r(grip),
   gripStyle: { display: cs.display, visibility: cs.visibility, opacity: cs.opacity, background: cs.backgroundColor, cursor: cs.cursor, hidden: grip.hidden },
   cornerOk: Math.round(gr.width) === 14 && Math.round(gr.height) === 14 && cs.cursor === 'nesw-resize',
   elementAtGripCenter: mid ? mid.tagName + '.' + String(mid.className) : null,
-  gripIsTopmost: mid === grip, drawerWidth: drawer.getBoundingClientRect().width };`;
+  gripIsTopmost: mid === grip, gripClear: !overlapsTable && !overlapsBar, drawerWidth: drawer.getBoundingClientRect().width };`;
 
 // R23 — interacción de filas con datos sintéticos (sin datos reales), vía el flujo «Pegar tabla».
 const INTERACT = `
@@ -81,6 +85,25 @@ const checks = () => rows().map((tr) => tr.querySelector('input[type=checkbox]')
 const click = async (i, mods = {}) => { rows()[i].dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, ...mods })); await wait(300); };
 const out = { rowsLoaded: rows().length, steps: [] };
 const step = (name, ok, value) => out.steps.push({ name, ok: Boolean(ok), value });
+// R23·T23e: la esquina no se superpone con la tabla (su barra de desplazamiento) ni con las barras de acciones, y es lo más alto en su centro.
+const inter = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const gripClear = (label) => {
+  // El menú «Archivo» abierto por este guion sintético queda flotando (un humano lo cierra con un clic fuera): se descarta para medir sólo el cajón.
+  sh.querySelectorAll('.popover').forEach((pop) => pop.remove());
+  const g = sh.querySelector('.table-grip'); const gr = g.getBoundingClientRect();
+  const wrap = sh.querySelector('.table-wrap').getBoundingClientRect();
+  const bars = [...sh.querySelectorAll('.ctx-bar, .sync-queue-bar')].filter((b) => getComputedStyle(b).display !== 'none');
+  const top = sh.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2);
+  step(label + ': la esquina no toca la tabla (ni su barra de desplazamiento)', !inter(gr, wrap), JSON.stringify({ grip: [gr.x, gr.y, gr.width, gr.height], wrap: [wrap.x, wrap.y, wrap.width, wrap.height] }));
+  step(label + ': la esquina no toca las barras de acciones visibles (' + bars.length + ')', bars.every((b) => !inter(gr, b.getBoundingClientRect())), String(bars.length));
+  step(label + ': la esquina es lo más alto en su centro', top === g, top ? top.tagName + '.' + String(top.className) + ' «' + (top.textContent || '').trim().slice(0, 40) + '» ' + JSON.stringify(top.getBoundingClientRect()) : null);
+};
+// R23·T23g: el mapa real de GNAT (webMap_.map) permite leer centro y zoom.
+const gmap = win.webMap_ && win.webMap_.map; const gview = gmap && gmap.getView();
+const setView = (cx, cy, z) => { gview.setCenter([cx, cy]); gview.setZoom(z); };
+const near = (a, b, tol) => Math.abs(a - b) <= tol;
+const locBtn = (i) => rows()[i].querySelector('.row-locate');
+const fire = async (el, mods = {}) => { el.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true, ...mods })); await wait(800); };
 if (rows().length !== 3) return { ...out, error: 'no se cargaron 3 filas', toast: (sh.querySelector('.toast') || {}).innerText };
 
 const tr0 = rows()[0];
@@ -97,6 +120,7 @@ step('clic simple fila 1: barra de selección oculta', barHidden(), String(bar()
 await click(1, { ctrlKey: true });
 step('Ctrl+clic fila 2: casilla marcada, fila 1 sigue sin marcar', JSON.stringify(checks()) === '[false,true,false]', JSON.stringify(checks()));
 step('Ctrl+clic fila 2: barra visible', !barHidden(), String(bar() && bar().className));
+gripClear('barra de acciones visible');
 
 await click(0);
 step('clic simple no borra casillas ya marcadas', JSON.stringify(checks()) === '[false,true,false]' && !barHidden(), JSON.stringify(checks()));
@@ -107,8 +131,28 @@ step('Shift+clic fila 3: rango desde la fila 1 (ancla = último clic) marcado', 
 const loc = rows()[1].querySelector('.row-locate');
 step('botón de mira con tooltip', loc && loc.title === 'Centrar en el mapa (Alt+clic)', loc && loc.title);
 const before = JSON.stringify(checks());
-if (loc) { loc.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true })); await wait(300); }
+if (!gview) return { ...out, error: 'sin mapa real (win.webMap_.map): no se puede leer centro y zoom' };
+setView(0, 0, 12); await wait(300);
+await fire(locBtn(1));
 step('la mira no cambia la selección', JSON.stringify(checks()) === before, JSON.stringify(checks()));
+step('mira: centra con zoom (>= 17.5)', gview.getZoom() >= 17.4, String(gview.getZoom()));
+step('mira activa: aria-pressed y tooltip de volver', locBtn(1).getAttribute('aria-pressed') === 'true' && locBtn(1).title === 'Volver a la vista anterior (Alt+clic)' && locBtn(1).classList.contains('active'), locBtn(1).title);
+gview.setCenter(gview.getCenter().map((v) => v + 50)); // el humano mueve el mapa a mano: el retorno se conserva
+await fire(locBtn(1));
+{ const c = gview.getCenter();
+  step('segunda pulsación: vuelve al centro previo', near(c[0], 0, 2) && near(c[1], 0, 2), JSON.stringify(c));
+  step('segunda pulsación: vuelve al zoom previo', near(gview.getZoom(), 12, 0.02), String(gview.getZoom())); }
+step('tras volver la mira ya no está activa', locBtn(1).getAttribute('aria-pressed') === 'false' && locBtn(1).title === 'Centrar en el mapa (Alt+clic)', locBtn(1).title);
+// paneo por clic simple + Alt+clic dos veces: la vista guardada es la previa al PRIMER movimiento de esa fila
+setView(0, 0, 12); await wait(300);
+await click(2); await wait(700);
+{ const c = gview.getCenter(); step('clic simple fuera de vista panea sin cambiar el zoom', near(gview.getZoom(), 12, 0.02) && !(near(c[0], 0, 2) && near(c[1], 0, 2)), JSON.stringify(c) + ' z=' + gview.getZoom()); }
+await click(2, { altKey: true }); await wait(700);
+step('Alt+clic tras el paneo: centra con zoom', gview.getZoom() >= 17.4, String(gview.getZoom()));
+await click(2, { altKey: true }); await wait(700);
+{ const c = gview.getCenter();
+  step('Alt+clic otra vez: vuelve a la vista previa al paneo (centro)', near(c[0], 0, 2) && near(c[1], 0, 2), JSON.stringify(c));
+  step('Alt+clic otra vez: vuelve a la vista previa al paneo (zoom)', near(gview.getZoom(), 12, 0.02), String(gview.getZoom())); }
 
 const compactBtn = sh.querySelector('button[title^="Vista compacta"]');
 const grip = sh.querySelector('.table-grip');
@@ -116,9 +160,11 @@ const p0 = compactBtn.getAttribute('aria-pressed');
 grip.dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true, cancelable: true })); await wait(700);
 const p1 = sh.querySelector('button[title^="Vista compacta"]').getAttribute('aria-pressed');
 step('doble clic en la esquina alterna la compacta', p0 !== p1, p0 + ' -> ' + p1);
+gripClear('tras alternar la compacta (' + p1 + ')');
 sh.querySelector('.table-grip').dispatchEvent(new win.MouseEvent('dblclick', { bubbles: true, cancelable: true })); await wait(700);
 const p2 = sh.querySelector('button[title^="Vista compacta"]').getAttribute('aria-pressed');
 step('segundo doble clic vuelve a la vista anterior', p2 === p0, p1 + ' -> ' + p2);
+gripClear('vista original (' + p2 + ')');
 return out;`;
 
 const browser = await launch({ browserPath: config.browserPath ?? detectBrowser(), profileDir, headless: config.headless ?? true, ignoreCertificateErrors: config.ignoreCertificateErrors ?? false });
@@ -152,7 +198,7 @@ try {
   }
   const interact = await evaluate(browser.connection, page.sessionId, INTERACT);
   console.log(JSON.stringify({ build: buildDir, results, interact }, null, 2));
-  if (results.some((x) => !x || x.error || !x.gripIsTopmost || !x.cornerOk)) exitCode = 1;
+  if (results.some((x) => !x || x.error || !x.gripIsTopmost || !x.cornerOk || !x.gripClear)) exitCode = 1;
   if (!interact || interact.error || interact.steps.some((x) => !x.ok)) exitCode = 1;
 } catch (error) {
   console.log(JSON.stringify({ build: buildDir, ok: false, error: String(error.message ?? error) }, null, 2));

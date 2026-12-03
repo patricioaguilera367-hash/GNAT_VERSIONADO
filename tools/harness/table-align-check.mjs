@@ -394,10 +394,35 @@ check(
     const i = appSrc.indexOf('tr.onclick = (ev) => {');
     const body = i < 0 ? '' : appSrc.slice(i, appSrc.indexOf('tr.ondblclick', i));
     return Boolean(body) && !/if \(plainClick\) navigateTo\(idx\)/.test(body)
-      && /ev\.altKey[\s\S]{0,120}navigateTo\(idx\)/.test(body)
+      && /ev\.altKey[\s\S]{0,120}locateRow\(idx\)/.test(body)
       && /panIfOutsideView\(idx\)/.test(body);
   })(),
   'el clic simple centra con zoom, o falta Alt+clic / paneo mínimo'
+);
+check(
+  'R23·T23g: la mira y Alt+clic corren la MISMA función (locateRow) que decide con decideLocate',
+  (() => {
+    const loc = appSrc.slice(appSrc.indexOf('function locateRow('), appSrc.indexOf('function locateRow(') + 900);
+    return /locate\.onclick = \(ev\) => \{ ev\.stopPropagation\(\); locateRow\(idx\); \}/.test(appSrc)
+      && (appSrc.match(/function locateRow\(/g) || []).length === 1
+      && /decideLocate\(state\.viewReturn, index\)/.test(loc) && /duration: 250/.test(loc) && /state\.viewReturn = null/.test(loc);
+  })(),
+  'la mira y Alt+clic no comparten locateRow, o locateRow no usa decideLocate / no anima 250 ms / no limpia viewReturn'
+);
+check(
+  'R23·T23g: el paneo guarda la vista previa sólo si no hay una guardada de esa fila; viewReturn = {idx, center, zoom, kind}',
+  (() => {
+    const pan = appSrc.slice(appSrc.indexOf('function panIfOutsideView('), appSrc.indexOf('function locateRow('));
+    return /shouldSaveView\(state\.viewReturn, index\)\) saveViewBeforeMove\(index, "pan"\)/.test(pan)
+      && /state\.viewReturn = \{ idx: index, center: \[center\[0\], center\[1\]\], zoom, kind \}/.test(pan)
+      && /viewReturn: null/.test(appSrc);
+  })(),
+  'panIfOutsideView no guarda la vista previa con la regla del dueño, o viewReturn no tiene la forma pedida'
+);
+check(
+  'R23·T23g: la mira activa (aria-pressed, clase active, tooltip «Volver a la vista anterior (Alt+clic)»)',
+  /Volver a la vista anterior \(Alt\+clic\)/.test(appSrc) && /setAttribute\("aria-pressed", centeredHere/.test(appSrc) && /\.row-locate\.active/.test(stylesSrc),
+  'la mira no indica el estado activo'
 );
 check(
   'R23·T23d: paneo mínimo sin cambiar el zoom si el punto está fuera de la vista',

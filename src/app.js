@@ -89,7 +89,7 @@
   const PANEL_WIDTH = window.__PANEL_WIDTH;
   // R21·C2 — el ancho que toma el panel (nominal, arrastrado, compacto, límites) se decide en
   // una sola función pura de src/table-core.js; acá sólo se le pasan los datos.
-  const { drawerWidthFor } = window.__C_TABLE_CORE;
+  const { drawerWidthFor, decideLocate, shouldSaveView } = window.__C_TABLE_CORE;
   // S23: una sola fuente para los modos de color: el valor, el nombre que muestra el toast, el
   // atajo y (R21·C4) cómo se llama en la leyenda lo que no tiene color propio de ese modo.
   // Vive acá arriba porque refreshAll —que dibuja la leyenda— puede correr durante el arranque.
@@ -243,7 +243,9 @@
     lastSearchMissing: [],  // códigos pegados en el buscador que no están en la tabla
     recentColors: ["#00C853", "#FF6D00", "#DC2626", "#2979FF"],
     syncQueue: { running: false, paused: false, cancelled: false, total: 0, done: 0, items: [] },
-    showNetworkPoles: true, // interruptor propio de «Postes de red» (mapa + tabla); ver selectNetworkPoles en table-core
+    // R23·T23f: apagado por defecto y NO se guarda en el proyecto; loadProjectData lo vuelve a apagar.
+    viewReturn: null,       // R23·T23g: {idx, center, zoom, kind} la vista previa al primer movimiento causado por esa fila
+    showNetworkPoles: false, // interruptor propio de «Postes de red» (mapa + tabla); ver selectNetworkPoles en table-core
     selectedIntermedios: new Set(),
     sortBy: "numero",
     sortDir: "asc",
@@ -779,7 +781,7 @@
       return;
     }
     const last = state.undoStack.pop();
-    loadProjectData(last.snap);
+    loadProjectData(last.snap, { undo: true });
     showToast(`Deshecho: ${last.label}`);
   }
 
@@ -1415,7 +1417,10 @@
   // El tirador es propio y no el `resize` nativo porque la manija nativa sólo crece hacia
   // la derecha y se dibuja al final del contenido desplazable, así que se iba con el
   // scroll en vez de quedarse quieta en la esquina.
-  const tableGrip = el("div", "table-grip", null, drawer);
+  // R23·T23e: la esquina vive en su propia franja al final del cajón (no flota sobre la tabla),
+  // así no tapa la barra de desplazamiento horizontal ni las barras de selección.
+  const tableFoot = el("div", "table-foot");
+  const tableGrip = el("div", "table-grip", null, tableFoot);
   tableGrip.title = "Arrastrar para ensanchar · doble clic: vista compacta";
   // R21·C2 — ancho del panel: una función, un dueño (table-core). `dragged` es el ancho que
   // el humano está arrastrando; sin él, en normal es el nominal y en compacta el fijo.
@@ -1476,6 +1481,7 @@
   const thead = el("thead", "", null, table);
   const tbody = el("tbody", "", null, table);
   const ctxBar = el("div", "ctx-bar hidden", null, drawer);
+  drawer.appendChild(tableFoot);
 
   const modeBanner = el("div", "mode-banner hidden");
   const modeBannerText = el("span", "", "", modeBanner);
@@ -2118,7 +2124,33 @@
     const inside = xy[0] >= minX + margin && xy[0] <= maxX - 2 * drawerOffset * res - margin
       && xy[1] >= minY + margin && xy[1] <= maxY - margin;
     if (inside) return;
+    if (shouldSaveView(state.viewReturn, index)) saveViewBeforeMove(index, "pan");
     view.animate({ center: [xy[0] + drawerOffset * res, xy[1]], duration: 250 });
+  }
+
+  // R23·T23g: la vista (centro y zoom) previa al primer movimiento causado por una fila.
+  function saveViewBeforeMove(index, kind) {
+    const view = map.getView();
+    const center = view.getCenter();
+    const zoom = view.getZoom();
+    if (!center || !Number.isFinite(zoom)) { state.viewReturn = null; return; }
+    state.viewReturn = { idx: index, center: [center[0], center[1]], zoom, kind };
+  }
+
+  // R23·T23g: único dueño de «centrar en el mapa» desde una fila (mira y Alt+clic). La decisión
+  // es pura (decideLocate en table-core): repetir sobre la misma fila ya centrada vuelve a la vista previa.
+  function locateRow(index) {
+    const decision = decideLocate(state.viewReturn, index);
+    if (decision.action === "revert") {
+      const back = state.viewReturn;
+      state.viewReturn = null;
+      map.getView().animate({ center: back.center, zoom: back.zoom, duration: 250 });
+      renderTable();
+      return;
+    }
+    if (decision.save) saveViewBeforeMove(index, "center");
+    else if (state.viewReturn) state.viewReturn.kind = "center";
+    navigateTo(index);
   }
 
   function fitPoints(indices) {
@@ -3422,11 +3454,14 @@
       const locate = doc.createElement("button");
       locate.type = "button";
       locate.className = "row-locate";
-      locate.title = "Centrar en el mapa (Alt+clic)";
-      locate.setAttribute("aria-label", "Centrar en el mapa");
+      const centeredHere = Boolean(state.viewReturn) && state.viewReturn.idx === idx && state.viewReturn.kind === "center";
+      locate.title = centeredHere ? "Volver a la vista anterior (Alt+clic)" : "Centrar en el mapa (Alt+clic)";
+      locate.setAttribute("aria-label", centeredHere ? "Volver a la vista anterior" : "Centrar en el mapa");
+      locate.setAttribute("aria-pressed", centeredHere ? "true" : "false");
+      locate.classList.toggle("active", centeredHere);
       locate.innerHTML = iconHtml("crosshair", 13);
       locate.onmousedown = (ev) => ev.stopPropagation();
-      locate.onclick = (ev) => { ev.stopPropagation(); navigateTo(idx); };
+      locate.onclick = (ev) => { ev.stopPropagation(); locateRow(idx); };
       locate.ondblclick = (ev) => ev.stopPropagation();
       mainLine.appendChild(locate);
       tdCode.appendChild(mainLine);
@@ -3599,7 +3634,7 @@
         }
         state.focused = idx;
         refreshAll();
-        if (ev.altKey) navigateTo(idx);
+        if (ev.altKey) locateRow(idx);
         else if (plainClick) panIfOutsideView(idx);
       };
       tr.ondblclick = (ev) => { ev.stopPropagation(); openEditPointModal(idx); };
@@ -5217,7 +5252,11 @@
     return [];
   }
 
-  function loadProjectData(data) {
+  function loadProjectData(data, { undo = false } = {}) {
+    // R23·T23f: abrir o crear un proyecto deja «Postes de red» apagado (la bandera no se guarda en
+    // el proyecto). Deshacer no es abrir uno: conserva lo que el humano encendió.
+    if (!undo) state.showNetworkPoles = false;
+    state.viewReturn = null; // los índices cambian con el proyecto
     state.zones.clear();
     for (const [id, def] of [
       ["D", { id: "D", name: "Zona desconectada (D)", color: ZONE_D_COLOR, customRing: null }],
@@ -5332,6 +5371,8 @@
     state.projectId = "preset-" + (preset.preset || Date.now());
     state.projectName = preset.nombre || preset.preset || "Permiso PT";
     projNameInput.value = state.projectName;
+    state.showNetworkPoles = false; // R23·T23f
+    state.viewReturn = null;
     state.points = [];
     state.spans = [];
         state.graphNodes = [];
