@@ -75,9 +75,11 @@ cómo se resuelve. Quien investiga y recomienda lo técnico es el agente.
 Cada decisión local puede ser razonable y el conjunto empeorar. Estas reglas existen para que cada
 cambio deje el sistema más coherente, no sólo la tarea cumplida.
 
-- **Reemplazar, no rodear.** Al corregir, se retira la implementación vieja con sus referencias,
-  comentarios y documentación. Nada de capas de compatibilidad, fallbacks ni parches para sostener
-  lo que no debió existir, salvo que el humano lo pida o haya datos guardados que migrar.
+- **Reemplazar, no rodear.** Estamos en desarrollo: al corregir o rediseñar, se borra la
+  implementación vieja con sus referencias, comentarios y documentación. **Prohibido** mantener
+  código, formatos, claves o ramas «por compatibilidad» con versiones anteriores, y construir
+  alrededor de lo viejo. Única excepción: datos reales del humano ya guardados, y sólo si él lo
+  pide o la pérdida es irreversible; ahí se migra una vez y se borra el camino viejo.
 - **Buscar antes de crear.** Un componente, validador, selector o estado nuevo se justifica por
   escrito (qué existente se buscó y por qué no sirve). Si ya hay dueño de la regla, se consume.
 - **Éxito = comportamiento observable de punta a punta**, verificado contra el pedido original del
