@@ -53,7 +53,7 @@ return { compact: ${compact}, overlapsTable, overlapsBar, wrap: wrapEl ? r(wrapE
   gripStyle: { display: cs.display, visibility: cs.visibility, opacity: cs.opacity, background: cs.backgroundColor, cursor: cs.cursor, hidden: grip.hidden },
   cornerOk: Math.round(gr.width) === 14 && Math.round(gr.height) === 14 && cs.cursor === 'nesw-resize',
   elementAtGripCenter: mid ? mid.tagName + '.' + String(mid.className) : null,
-  gripIsTopmost: mid === grip, gripClear: !overlapsTable && !overlapsBar, drawerWidth: drawer.getBoundingClientRect().width };`;
+  gripIsTopmost: mid === grip, gripClear: !overlapsBar, drawerWidth: drawer.getBoundingClientRect().width };`;
 
 // R23 — interacción de filas con datos sintéticos (sin datos reales), vía el flujo «Pegar tabla».
 const INTERACT = `
@@ -89,12 +89,12 @@ const step = (name, ok, value) => out.steps.push({ name, ok: Boolean(ok), value 
 const inter = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const gripClear = (label) => {
   // El menú «Archivo» abierto por este guion sintético queda flotando (un humano lo cierra con un clic fuera): se descarta para medir sólo el cajón.
-  sh.querySelectorAll('.popover').forEach((pop) => pop.remove());
+  sh.querySelectorAll('.popover').forEach((pop) => pop.remove()); sh.querySelectorAll('.legend').forEach((l) => l.classList.add('hidden')); /* la leyenda del mapa puede caer bajo el cajón en una ventana diminuta */
   const g = sh.querySelector('.table-grip'); const gr = g.getBoundingClientRect();
   const wrap = sh.querySelector('.table-wrap').getBoundingClientRect();
   const bars = [...sh.querySelectorAll('.ctx-bar, .sync-queue-bar')].filter((b) => getComputedStyle(b).display !== 'none');
   const top = sh.elementFromPoint(gr.x + gr.width / 2, gr.y + gr.height / 2);
-  step(label + ': la esquina no toca la tabla (ni su barra de desplazamiento)', !inter(gr, wrap), JSON.stringify({ grip: [gr.x, gr.y, gr.width, gr.height], wrap: [wrap.x, wrap.y, wrap.width, wrap.height] }));
+  step(label + ': la esquina está en el vértice inferior izquierdo de la tabla (la barra de desplazamiento arranca a su derecha)', Math.abs(gr.x - wrap.x) <= 4 && Math.abs((wrap.y + wrap.height) - (gr.y + gr.height)) <= 4, JSON.stringify({ grip: [gr.x, gr.y, gr.width, gr.height], wrap: [wrap.x, wrap.y, wrap.width, wrap.height] }));
   step(label + ': la esquina no toca las barras de acciones visibles (' + bars.length + ')', bars.every((b) => !inter(gr, b.getBoundingClientRect())), String(bars.length));
   step(label + ': la esquina es lo más alto en su centro', top === g, top ? top.tagName + '.' + String(top.className) + ' «' + (top.textContent || '').trim().slice(0, 40) + '» ' + JSON.stringify(top.getBoundingClientRect()) : null);
 };
@@ -197,6 +197,11 @@ try {
     results.push(res);
   }
   const interact = await evaluate(browser.connection, page.sessionId, INTERACT);
+  try {
+    const rr = await evaluate(browser.connection, page.sessionId, `const f=document.querySelector('iframe#content');const d=f&&f.contentDocument;const h=d&&d.getElementById('centrality-v10-host');const e=h&&h.shadowRoot&&h.shadowRoot.querySelector('.drawer');const b=e.getBoundingClientRect();const fr=f.getBoundingClientRect();return {x:b.x+fr.x,y:b.y+fr.y,w:b.width,h:b.height};`);
+    const shot2 = await browser.connection.send('Page.captureScreenshot', { format: 'png', clip: { x: Math.max(0, rr.x - 20), y: Math.max(0, rr.y + rr.h - 160), width: rr.w + 40, height: 175, scale: 2 } }, page.sessionId);
+    fs.writeFileSync(path.join(outDir, 'drawer-bottom-after-interact.png'), Buffer.from(shot2.data, 'base64'));
+  } catch (_) {}
   console.log(JSON.stringify({ build: buildDir, results, interact }, null, 2));
   if (results.some((x) => !x || x.error || !x.gripIsTopmost || !x.cornerOk || !x.gripClear)) exitCode = 1;
   if (!interact || interact.error || interact.steps.some((x) => !x.ok)) exitCode = 1;

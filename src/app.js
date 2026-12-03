@@ -1407,7 +1407,10 @@
   const searchMissingNote = el("div", "search-missing-note hidden", null, drawerHead);
   const filterChips = el("div", "filter-chips", null, drawerHead);
   const syncQueueBar = el("div", "sync-queue-bar hidden", null, drawer);
-  const tableWrap = el("div", "table-wrap", null, drawer);
+  // La esquina flota sobre el extremo izquierdo de la barra de desplazamiento horizontal, que
+  // arranca después de ella (margen del track en styles.js): un contenedor propio la ancla a la tabla.
+  const tableHost = el("div", "table-host", null, drawer);
+  const tableWrap = el("div", "table-wrap", null, tableHost);
   tableWrap.tabIndex = 0;
   // S25: la tabla se estira con la pestaña de la esquina, como cualquier ventana. El
   // tirador es un elemento propio y no el `resize` nativo porque además hay que
@@ -1417,10 +1420,7 @@
   // El tirador es propio y no el `resize` nativo porque la manija nativa sólo crece hacia
   // la derecha y se dibuja al final del contenido desplazable, así que se iba con el
   // scroll en vez de quedarse quieta en la esquina.
-  // R23·T23e: la esquina vive en su propia franja al final del cajón (no flota sobre la tabla),
-  // así no tapa la barra de desplazamiento horizontal ni las barras de selección.
-  const tableFoot = el("div", "table-foot");
-  const tableGrip = el("div", "table-grip", null, tableFoot);
+  const tableGrip = el("div", "table-grip", null, tableHost);
   tableGrip.title = "Arrastrar para ensanchar · doble clic: vista compacta";
   // R21·C2 — ancho del panel: una función, un dueño (table-core). `dragged` es el ancho que
   // el humano está arrastrando; sin él, en normal es el nominal y en compacta el fijo.
@@ -1481,7 +1481,6 @@
   const thead = el("thead", "", null, table);
   const tbody = el("tbody", "", null, table);
   const ctxBar = el("div", "ctx-bar hidden", null, drawer);
-  drawer.appendChild(tableFoot);
 
   const modeBanner = el("div", "mode-banner hidden");
   const modeBannerText = el("span", "", "", modeBanner);

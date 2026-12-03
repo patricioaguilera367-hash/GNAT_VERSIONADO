@@ -96,12 +96,13 @@ if (grip) {
   // R23·T23a: la esquina clásica de abajo a la izquierda, 14×14, sin barra de borde.
   check("la agarradera es un cuadrado de 14×14", /width:\s*14px/.test(grip) && /height:\s*14px/.test(grip));
   check("la agarradera NO es una barra de borde (sin top:0)", !/top:\s*0/.test(grip));
-  // R23·T23e: la esquina NO flota sobre la tabla (tapaba la barra de desplazamiento): es hija normal
-  // de la franja .table-foot, al final del cajón, abajo a la izquierda.
-  check("la agarradera NO es absoluta (no tapa la barra de desplazamiento)", /position:\s*static/.test(grip) && !/position:\s*absolute/.test(grip));
-  const foot = rule(styles, ".table-foot");
-  check("existe la franja .table-foot (alto propio, fondo del cajón, esquina a la izquierda)", Boolean(foot) && /flex:\s*0 0 16px/.test(foot) && /background:\s*var\(--bg-surface\)/.test(foot) && /padding-left:\s*2px/.test(foot));
-  check("la franja va al final del cajón (después de la barra de acciones)", app.indexOf("drawer.appendChild(tableFoot)") > app.indexOf('el("div", "ctx-bar hidden", null, drawer)') && app.indexOf('el("div", "table-grip", null, tableFoot)') > 0);
+  // R23·T23e (corregido): la esquina vive abajo a la izquierda DENTRO de la tabla, y la barra de
+  // desplazamiento horizontal arranca a su derecha (margen del track); no hay franja vacía.
+  check("la agarradera es absoluta abajo a la izquierda", /position:\s*absolute/.test(grip) && /left:\s*2px/.test(grip) && /bottom:\s*2px/.test(grip));
+  const track = rule(styles, ".table-wrap::-webkit-scrollbar-track:horizontal");
+  check("la barra de desplazamiento arranca después de la esquina (margin-left ≥ 16px)", Boolean(track) && Number((track.match(/margin-left:\s*(\d+)px/) || [])[1]) >= 16);
+  check("no hay franja .table-foot", !/table-foot/.test(styles) && !/tableFoot/.test(app));
+  check("la esquina está en el contenedor de la tabla (.table-host)", app.includes('el("div", "table-grip", null, tableHost)') && Boolean(rule(styles, ".table-host")));
   check("cursor nesw-resize (diagonal)", /cursor:\s*nesw-resize/.test(grip));
   check("trama diagonal de la esquina", /repeating-linear-gradient\(45deg/.test(grip));
 }
