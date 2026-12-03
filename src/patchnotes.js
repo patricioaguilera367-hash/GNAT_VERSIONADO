@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.21",
+    "fecha": "2026-12-03",
+    "commit": "5fcbf19",
+    "notas": [
+      "editable Vista tabla through one write gate (R26 S1-S3)"
+    ]
+  },
+  {
     "version": "13.9.17",
     "fecha": "2026-12-03",
     "commit": "c2be671",
