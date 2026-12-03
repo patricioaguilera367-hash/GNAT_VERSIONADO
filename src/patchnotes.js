@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.24",
+    "fecha": "2026-12-03",
+    "commit": "23fbc79",
+    "notas": [
+      "paste, fill and clear through the write gate with preview and 3-level catalog handling (R26 S4)"
+    ]
+  },
+  {
     "version": "13.9.21",
     "fecha": "2026-12-03",
     "commit": "5fcbf19",
