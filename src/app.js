@@ -92,7 +92,7 @@
   const PANEL_WIDTH = window.__PANEL_WIDTH;
   // R21·C2 — el ancho que toma el panel (nominal, arrastrado, compacto, límites) se decide en
   // una sola función pura de src/table-core.js; acá sólo se le pasan los datos.
-  const { drawerWidthFor, decideLocate, shouldSaveView } = window.__C_TABLE_CORE;
+  const { drawerWidthFor, decideLocate, shouldSaveView, rangeBetween } = window.__C_TABLE_CORE;
   // S23: una sola fuente para los modos de color: el valor, el nombre que muestra el toast, el
   // atajo y (R21·C4) cómo se llama en la leyenda lo que no tiene color propio de ese modo.
   // Vive acá arriba porque refreshAll —que dibuja la leyenda— puede correr durante el arranque.
@@ -284,8 +284,6 @@
   let routeLayer = null;
   let linkLayer = null;
   let dragBoxInteraction = null;
-  let addPointDropCoord = null;
-  let activePopover = null;
   let autosaveTimer = null;
   let draggingVertex = null; // { zoneId, vertexIdx, isMidpoint }
 
@@ -1614,23 +1612,45 @@
     toastTimer = w.setTimeout(() => toastEl.classList.remove("show"), action ? 7000 : 3600);
   }
 
-  var activePopoverPos = null;
-  var popoverAnchor = null;      // lo setea el llamador justo antes de abrir
-  var activePopoverAnchor = null;
-  var popoverKey = null;         // clave estable de categoría ('zones', 'supervisors', ...)
-  var activePopoverKey = null;
-  var lastMouseDownTarget = null; // disparador del click en curso, capturado antes del popover
-
-  function closePopover() {
-    if (activePopover) {
-      activePopover.remove();
-      activePopover = null;
-    }
-    activePopoverPos = null;
-    activePopoverAnchor = null;
-    activePopoverKey = null;
+  // ===== R27 capas: una sola pila =====
+  // Popover, menú, ventana, Vista tabla y formularios flotantes son CAPAS de una sola pila (la última es la superior).
+  // Todo se abre con openLayer y se cierra con closeLayer / closeTopLayer / closeAllLayers. Esc y el clic afuera (al final
+  // del archivo, un solo listener cada uno) hablan únicamente con estas funciones: ninguna capa trae su propio Escape,
+  // su propio clic afuera ni un stopPropagation de mousedown que lo esconda.
+  //   { kind, contains(path), anchor, key, transient, guard, close }
+  //   kind: "popover" | "modal" | "table" | "form" · contains(path): el camino del evento cae dentro de la capa
+  //   anchor: el disparador (su propio clic hace el toggle, por eso no cuenta como «afuera»), sólo si el llamador lo da
+  //   transient: el clic afuera la cierra · guard(): texto si no se puede cerrar ahora (U16) o "" si se puede
+  const layers = [];
+  const layerTop = () => layers[layers.length - 1] || null;
+  const layerOf = (kind) => layers.find((l) => l.kind === kind) || null;
+  function openLayer(layer) {
+    layers.push(layer);
+    return layer;
   }
-
+  function closeLayer(layer) {
+    const i = layers.indexOf(layer);
+    if (i < 0) return false;
+    layers.splice(i, 1);
+    layer.close();
+    return true;
+  }
+  // Cierra la capa superior. Devuelve true si había una (aunque su guardia la deje abierta): el evento ya tuvo dueño.
+  function closeTopLayer() {
+    const top = layerTop();
+    if (!top) return false;
+    const why = top.guard ? top.guard() : "";
+    if (why) showToast(why);
+    else closeLayer(top);
+    return true;
+  }
+  function closeAllLayers(kind) {
+    for (const l of [...layers]) if (!kind || l.kind === kind) closeLayer(l);
+  }
+  function layerHasEventPath(layer, path) {
+    return layer.contains(path) || (Boolean(layer.anchor) && path.includes(layer.anchor));
+  }
+  const closePopover = () => closeAllLayers("popover");
   function syncLayoutToMapViewport() {
     if (!viewportEl) return;
     const rect = viewportEl.getBoundingClientRect();
@@ -2654,8 +2674,7 @@
 
 
   function openMtDiscoverySummaryModal(summary) {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     const head = el("div", "modal-head", null, card);
     el("h2", "", "Resultado de Análisis MT (Tramos, Aperturas y Remates)", head);
@@ -2970,7 +2989,7 @@
 
       paint();
       inp.focus();
-    });
+    }, { anchor: anchorEl });
   }
 
   // R11 — Precarga de postes en segundo plano. Guarda en gnat_catalog con la misma forma
@@ -3327,14 +3346,13 @@
   // con shiftKey/ctrlKey/metaKey/altKey).
   function onPointRowClick(idx, ev) {
     const plainClick = !ev.shiftKey && !ev.ctrlKey && !ev.metaKey;
-    const vis = visibleIndexSet();
-    const order = [];
-    state.points.forEach((f, i) => { if (vis.has(i)) order.push(i); });
+    // El rango sigue el orden que se VE (ordenado y filtrado), no el de carga: un punto añadido al final o
+    // renumerado no puede colarse dentro de un rango que visualmente no lo incluye.
+    const order = sortPoints(getFilteredPoints()).map((f) => state.points.indexOf(f)).filter((i) => i >= 0);
     const extendTo = (target) => {
-      const a = order.indexOf(state.lastTouchedIdx);
-      const b = order.indexOf(target);
-      if (a < 0 || b < 0) return false;
-      for (let k = Math.min(a, b); k <= Math.max(a, b); k++) state.selected.add(order[k]);
+      const range = rangeBetween(order, state.lastTouchedIdx, target);
+      if (!range) return false;
+      for (const i of range) state.selected.add(i);
       return true;
     };
     if (ev.shiftKey && extendTo(idx)) {
@@ -3666,7 +3684,6 @@
       locate.setAttribute("aria-pressed", centeredHere ? "true" : "false");
       locate.classList.toggle("active", centeredHere);
       locate.innerHTML = iconHtml("crosshair", 13);
-      locate.onmousedown = (ev) => ev.stopPropagation();
       locate.onclick = (ev) => { ev.stopPropagation(); locateRow(idx); };
       locate.ondblclick = (ev) => ev.stopPropagation();
       mainLine.appendChild(locate);
@@ -3949,7 +3966,7 @@
     setBtn(btnMore, "", "Más", 12, true);
     btnMore.onclick = (ev) => {
       const r = ev.currentTarget.getBoundingClientRect();
-      openSelectionMorePopover(r.left, r.top - 8);
+      openSelectionMorePopover(r.left, r.top - 8, ev.currentTarget);
     };
 
     const btnClear = el("button", "", "", ctxBar);
@@ -4197,6 +4214,8 @@
     const rows = tvBuildRows();
     const tv = { panel, table: null, count, built: false, timer: null, signature: TV.rowsSignature(rows), colsKey: tvColumnsKey(), focusedKey: null };
     tableView = tv;
+    // Capa de la pila (R27): Esc la cierra cuando es la superior; un clic afuera no (es un panel, no un menú).
+    openLayer({ kind: "table", transient: false, contains: (path) => path.includes(panel), close: teardownTableView });
     count.textContent = `${rows.length} filas`;
     tv.table = new window.Tabulator(holder, {
       data: rows,
@@ -4239,6 +4258,11 @@
   }
 
   function closeTableView() {
+    const layer = layerOf("table");
+    if (layer) closeLayer(layer);
+  }
+
+  function teardownTableView() {
     const tv = tableView;
     if (!tv) return;
     tableView = null; // primero: un refresco pendiente ya no encuentra la vista
@@ -4272,8 +4296,7 @@
   }
 
   function openModalCard(title, width) {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     card.__noGuard = true; // sus campos son filtros y umbrales, no datos por guardar
     card.style.width = width;
@@ -4752,8 +4775,7 @@
   // Ventana de vista previa (el patrón de modal de la app): «Se aplican N, se omiten M», lo omitido con su motivo, y por cada
   // valor de catálogo dudoso lo que hay que decidir. Nada se escribe hasta Aplicar; Cancelar (o Esc) deja todo igual.
   function tvEditPreview(o, decisions, evaluate, commit) {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     card.style.width = "min(760px, 94vw)";
     const head = el("div", "modal-head", null, card);
@@ -4851,7 +4873,6 @@
     // arrastre y su selección de rango no se estira por debajo; el fin del arrastre se escucha en el documento.
     handle.addEventListener("pointerdown", (ev) => {
       ev.preventDefault();
-      ev.stopPropagation();
       const root = handle.getRootNode();
       const owner = handle.ownerDocument;
       const done = (up) => {
@@ -5079,8 +5100,7 @@
 
   function openSupervisorsVisibilityPopover(anchorEl) {
     const r = anchorEl.getBoundingClientRect();
-    popoverAnchor = anchorEl;
-    popoverKey = "supervisors";
+    
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "250px";
       const supIds = [...new Set(state.points.map(f => getSupId(f)))];
@@ -5142,13 +5162,12 @@
         el("span", "", `${label} (${count})`, lbl).style.cssText =
           "overflow:hidden;text-overflow:ellipsis;white-space:nowrap;";
       }
-    });
+    }, { anchor: anchorEl, key: "supervisors" });
   }
 
   function openColumnsVisibilityPopover(anchorEl) {
     const r = anchorEl.getBoundingClientRect();
-    popoverAnchor = anchorEl;
-    popoverKey = "columns";
+    
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "240px";
       const optionalIds = TABLE_COLUMNS.filter(c => c.id !== "check" && (!c.requiresMultiSup || isMultiSupActive())).map(c => c.id);
@@ -5236,13 +5255,12 @@
         apply();
       };
       paint();
-    }, true);
+    }, { anchor: anchorEl, key: "columns", above: true });
   }
 
   function openZonesVisibilityPopover(anchorEl) {
     const r = anchorEl.getBoundingClientRect();
-    popoverAnchor = anchorEl;
-    popoverKey = "zones";
+    
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "250px";
       const allZ = [...state.zones.keys()];
@@ -5329,11 +5347,10 @@
         addRow(z.id, lbl, z.color);
       }
       addRow("__NONE__", "Sin zona", "#94A3B8");
-    });
+    }, { anchor: anchorEl, key: "zones" });
   }
 
   function openStatusesVisibilityPopover(anchorEl) {
-    popoverKey = "statuses";
     const r = anchorEl.getBoundingClientRect();
     showPopoverAt(r.left, r.bottom + 6, (pop) => {
       pop.style.minWidth = "240px";
@@ -5382,7 +5399,7 @@
         createStatus(inpSt.value.trim());
         openStatusesVisibilityPopover(anchorEl);
       };
-    });
+    }, { anchor: anchorEl, key: "statuses" });
   }
 
   function openAssignStatusPopover(anchorEl) {
@@ -5407,28 +5424,26 @@
         closePopover();
         assignStatusToIndices(selectedVisibleIndices(), sid);
       };
-    }, true);
+    }, { anchor: anchorEl, above: true });
   }
 
-  function showPopoverAt(x, y, buildFn, anchorBottom = false) {
-    // El ancla manda: la identidad del elemento es estable, la posición no.
-    // La fila de chips se desplaza unos píxeles entre clics y el chequeo por
-    // coordenadas fallaba, así que el segundo clic reabría en vez de cerrar.
-    const anchor = popoverAnchor || lastMouseDownTarget;
-    const key = popoverKey;
-    popoverAnchor = null;
-    popoverKey = null;
+  // opts: { anchor, key, above }. El disparador (anchor) lo da SIEMPRE el llamador: adivinarlo con el objetivo del
+  // mousedown devolvía el anfitrión del shadow root (todo clic dentro de la interfaz «caía en el disparador» y el popover no
+  // cerraba sobre la tabla). Sin anchor (menús de clic derecho) sólo cuenta la posición.
+  function showPopoverAt(x, y, buildFn, opts = {}) {
+    const { anchor = null, key = null, above: anchorBottom = false } = opts;
+    const cur = layerOf("popover");
     // La clave de categoría es lo más estable: sobrevive a que las fichas se
     // re-rendericen y a que la barra se reposicione sola cada 900 ms.
-    if (activePopover && key && activePopoverKey === key) {
+    if (cur && key && cur.key === key) {
       closePopover();
       return null;
     }
-    if (activePopover && anchor && activePopoverAnchor === anchor) {
+    if (cur && anchor && cur.anchor === anchor) {
       closePopover();
       return null;
     }
-    if (activePopover && !anchor && activePopoverPos && Math.abs(activePopoverPos.x - x) <= 4 && Math.abs(activePopoverPos.y - y) <= 4) {
+    if (cur && !anchor && !cur.anchor && Math.abs(cur.pos.x - x) <= 4 && Math.abs(cur.pos.y - y) <= 4) {
       closePopover();
       return null;
     }
@@ -5443,10 +5458,7 @@
       : Math.min(Math.max(8, y), w.innerHeight - rect.height - 8);
     pop.style.left = left + "px";
     pop.style.top = top + "px";
-    activePopover = pop;
-    activePopoverPos = { x, y };
-    activePopoverAnchor = anchor;
-    activePopoverKey = key;
+    openLayer({ kind: "popover", transient: true, anchor, key, pos: { x, y }, contains: (path) => path.includes(pop), close: () => pop.remove() });
     return pop;
   }
 
@@ -5475,10 +5487,10 @@
         closePopover();
         assignZoneToIndices(selectedVisibleIndices(), zid, false);
       };
-    }, true);
+    }, { anchor: anchorEl, above: true });
   }
 
-  function openSelectionMorePopover(x, y) {
+  function openSelectionMorePopover(x, y, anchor) {
     showPopoverAt(x, y, (pop) => {
       if (state.selected.size === 1) {
         const onlyIdx = selectedVisibleIndices()[0];
@@ -5512,7 +5524,7 @@
       const bDel = el("button", "pop-item", "🗑 Eliminar seleccionados", pop);
       bDel.style.color = "var(--danger)";
       bDel.onclick = () => { closePopover(); deleteIndices(selectedVisibleIndices()); };
-    }, true);
+    }, { anchor, above: true });
   }
 
   function openContextMenu(x, y, idx) {
@@ -5559,9 +5571,6 @@
 
   function openColorPickerPopover(anchorEl, currentColor, onPick, anchorAbove = false, allowReset = false) {
     const r = anchorEl.getBoundingClientRect();
-    // El ancla se fija explícitamente. Sin esto, showPopoverAt cae en lastMouseDownTarget
-    // —el propio botón de color— y el chequeo de toggle puede cerrar en vez de abrir.
-    popoverAnchor = anchorEl;
     showPopoverAt(anchorAbove ? r.left : r.right + 6, anchorAbove ? r.top - 6 : r.top, (pop) => {
       pop.style.minWidth = "210px";
       el("div", "pop-title", "Paleta de alto contraste", pop);
@@ -5608,7 +5617,7 @@
         el("span", "", "Sin color", bReset);
         bReset.onclick = () => { onPick(""); closePopover(); };
       }
-    }, anchorAbove);
+    }, { anchor: anchorEl, above: anchorAbove });
   }
 
   // =========================================================================
@@ -5668,7 +5677,7 @@
       el("div", "pop-sep", null, pop);
       el("div", "pop-title", "Información", pop);
       addMenuBtn(pop, "info", "Info (versión, almacenamiento, notas)...", () => { closePopover(); openInfoModal(); });
-    });
+    }, { anchor: btnArchivo });
   };
 
   // R25·S8 — el administrador de zonas y polígonos ya no es un botón de la barra: vive en Vista ▸ «Polígonos de zona».
@@ -5748,7 +5757,7 @@
           if (pts.length >= 3) generateZonePolygonFromPoints(z.id);
         }
       });
-    });
+    }, { anchor: btnVista });
   };
 
   // S21: menú en cascada. Un solo componente para toda la barra: cada fila es casilla
@@ -5811,7 +5820,7 @@
           row.onclick = () => { closeFly(); it.pick(); };
         }
       }
-    });
+    }, { anchor: anchorEl });
   }
 
   // S23: cambiar el modo de color es una decisión de vista, no de dato: repinta y listo.
@@ -5936,7 +5945,7 @@
       { label: "Polígonos de zona", items: [
         { kind: "check", label: "Mostrar polígonos en el mapa (D / T / F)", active: state.showHulls, pick: () => { state.showHulls = !state.showHulls; rebuildOverlayLayers(); closePopover(); } },
         { kind: "sep" },
-        { label: "Administrar zonas y polígonos…", pick: () => { closePopover(); popoverAnchor = btnVista; openZonePolygons(); } }
+        { label: "Administrar zonas y polígonos…", pick: () => { closePopover(); openZonePolygons(); } }
       ] },
       { label: "Base", items: [
         { kind: "radio", label: "Detalle WMTS original", active: state.mtbtDetail === 0, pick: () => { setMtBtDetail(0); closePopover(); } },
@@ -5970,7 +5979,7 @@
         markDirty();
         showToast("Vectores de tramos MT limpiados.");
       }, { disabled: state.spans.length === 0 && state.graphNodes.length === 0 });
-    });
+    }, { anchor: btnAnalysisMt });
   };
 
   // =========================================================================
@@ -6135,7 +6144,7 @@
   viewportEl?.addEventListener("contextmenu", onMapContextMenu);
 
   function openDropPointPopover(pixel, coordinate, forceOpening) {
-    if (addPointDropCoord) addPointDropCoord.remove();
+    closeAllLayers("form");
     const mapRect = viewportEl.getBoundingClientRect();
     const form = el("div", "pin-form");
     form.style.left = Math.min(mapRect.left + pixel[0] + 10, w.innerWidth - 295) + "px";
@@ -6213,12 +6222,18 @@
     const bCancel = el("button", "btn-outline", "Cancelar", btnRow);
     const bSave = el("button", "btn-primary", "Crear", btnRow);
 
-    const cleanup = () => {
-      form.remove();
-      addPointDropCoord = null;
-      state.pendingLinkIndices = [];
-      setCursorMode("nav");
-    };
+    // Capa de la pila (R27): Esc la cancela; no tiene Escape propio. Un clic afuera no la cierra (se sigue tocando el mapa).
+    const layer = openLayer({
+      kind: "form",
+      transient: false,
+      contains: (path) => path.includes(form),
+      close: () => {
+        form.remove();
+        state.pendingLinkIndices = [];
+        setCursorMode("nav");
+      },
+    });
+    const cleanup = () => closeLayer(layer);
 
     const submit = () => {
       const code = inpCode.value.trim() || "Sin código";
@@ -6252,9 +6267,7 @@
     bSave.onclick = submit;
     inpCode.onkeydown = (ev) => {
       if (ev.key === "Enter") submit();
-      if (ev.key === "Escape") cleanup();
     };
-    addPointDropCoord = form;
     w.setTimeout(() => inpCode.focus(), 20);
   }
 
@@ -6798,7 +6811,29 @@
   // =========================================================================
   // 16. MODALES: INICIO, EDITAR PUNTO, BUSCADOR/PEGADO GNAT, EQUIPO, DEMO PDF
   // =========================================================================
+  // La ventana es una capa de la pila (R27): se abre con openModalLayer y se cierra con closeModal; la guardia U16
+  // (cambios sin guardar) la aplican por igual Esc y el clic afuera, vía closeTopLayer.
+  function openModalLayer() {
+    closePopover(); // un menú no queda abierto debajo de la ventana que lo reemplaza (ningún clic afuera lo cerraría)
+    modalBackdrop.replaceChildren();
+    modalBackdrop.classList.remove("hidden");
+    if (layerOf("modal")) return; // una ventana que reemplaza a otra conserva su lugar en la pila
+    openLayer({
+      kind: "modal",
+      transient: true,
+      contains: (path) => { const card = modalBackdrop.querySelector(".modal-card"); return Boolean(card) && path.includes(card); },
+      guard: () => (modalHasUnsavedChanges() ? "Hay cambios sin guardar: usá Cancelar o Guardar." : ""),
+      close: hideModal,
+    });
+  }
+
   function closeModal() {
+    const layer = layerOf("modal");
+    if (layer) closeLayer(layer);
+    else hideModal();
+  }
+
+  function hideModal() {
     modalBackdrop.classList.add("hidden");
     modalBackdrop.replaceChildren();
     // U6: el foco vuelve a quien abrió la ventana.
@@ -6822,9 +6857,9 @@
     try { target.focus({ preventScroll: true }); } catch (_) {}
   }
 
-  // --- Política única de capas (U1, U16) -----------------------------------
-  // Un solo lugar decide cuándo y cómo se cierra una capa. Ningún botón trae su
-  // propio cierre ni su propia confirmación: todo pasa por acá.
+  // --- Guardia de la ventana (U16) ------------------------------------------
+  // La pila de capas (openLayer / closeTopLayer, más arriba) decide cuándo se cierra una capa; la ventana sólo aporta
+  // su guardia: si hay cambios sin guardar no se cierra en silencio.
   function modalIsOpen() {
     return !modalBackdrop.classList.contains("hidden");
   }
@@ -7106,8 +7141,7 @@
   // R13 — Pantalla «Info». Mismo modal que el resto (modalBackdrop); lo que se pinta lo arma
   // window.__C_INFO_CORE (puro). La versión sale del manifest vía window.__C_VERSION (background.js).
   async function openInfoModal() {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     const head = el("div", "modal-head", null, card);
     el("h2", "", "Info · Centrality Local", head);
@@ -7241,8 +7275,7 @@
   }
 
   async function openStartModal() {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     const head = el("div", "modal-head", null, card);
     el("h2", "", "Centrality · Planificación D / T / F", head);
@@ -7299,8 +7332,7 @@
   function openEditPointModal(idx) {
     const f = state.points[idx];
     if (!f) return;
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     card.style.width = "min(560px, 95vw)";
     const head = el("div", "modal-head", null, card);
@@ -7961,8 +7993,7 @@
   }
 
   function openPasteCodesModal() {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     card.style.width = "min(640px, 95vw)";
     const head = el("div", "modal-head", null, card);
@@ -8223,8 +8254,7 @@
   }
 
   function openSupervisorsModal() {
-    modalBackdrop.replaceChildren();
-    modalBackdrop.classList.remove("hidden");
+    openModalLayer();
     const card = el("div", "modal-card", null, modalBackdrop);
     const head = el("div", "modal-head", null, card);
     el("h2", "", "Equipo y modo multi-supervisor", head);
@@ -8369,7 +8399,7 @@
             const b = el("button", "pop-item", `✕ ${d.display}`, pop);
             b.onclick = () => { closePopover(); addResolvedHit(d); };
           }
-        });
+        }, { anchor: searchInput });
       } else if (hit?.lonlat) {
         addResolvedHit(hit);
       } else {
@@ -8425,6 +8455,18 @@
     const tag = String(t.tagName || "").toUpperCase();
     return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || t.isContentEditable === true;
   };
+  // ÚNICO guardia de «el humano está escribiendo»: la interfaz vive en un Shadow DOM, donde target y
+  // activeElement del documento se retargetean al anfitrión (un DIV), nunca a la caja de texto. Se mira el
+  // elemento real: el origen del evento (composedPath) y el activo más profundo a través de los shadow roots.
+  const deepActiveElement = (root) => {
+    let el = root && root.activeElement;
+    while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+    return el || null;
+  };
+  const isTypingEvent = (ev) => {
+    const path = typeof ev.composedPath === "function" ? ev.composedPath() : [];
+    return isTypingTarget(path[0]) || isTypingTarget(ev.target) || isTypingTarget(deepActiveElement(doc));
+  };
 
   // S23: una sola fuente para las dos familias de aspecto: el valor, el nombre que muestra
   // el toast y el atajo. Antes el id vivía en un array, el rótulo en el menú y el atajo en
@@ -8437,7 +8479,7 @@
   ];
 
   const onKeyDown = (ev) => {
-    const inInput = isTypingTarget(doc.activeElement) || isTypingTarget(ev.target);
+    const inInput = isTypingEvent(ev);
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z" && !inInput) {
       ev.preventDefault();
       performUndo();
@@ -8464,51 +8506,42 @@
       setLegendMode(LEGEND_CORE.nextLegendMode(state.legendMode));
       return;
     }
-    if (ev.key === "Escape") {
-      const popoverWasOpen = Boolean(activePopover);
-      closePopover();
-      if (!modalBackdrop.classList.contains("hidden")) {
-        closeModal();
-        return;
-      }
-      // R24: Esc cierra la Vista tabla (si un popover estaba abierto, ese Esc es del popover).
-      if (tableView && !popoverWasOpen) {
-        closeTableView();
-        return;
-      }
-      if (state.cursorMode !== "nav") {
-        finishPolygonDrawMode();
-      } else if (state.selected.size > 0) {
-        state.selected.clear();
-        refreshAll();
-      }
-    }
   };
   doc.addEventListener("keydown", onKeyDown);
-  // En fase de captura, para conocer el disparador antes que nadie.
-  doc.addEventListener("mousedown", (ev) => { lastMouseDownTarget = ev.target; }, true);
-  doc.addEventListener("mousedown", (ev) => {
-    const path = ev.composedPath();
-    if (activePopover) {
-      // Cerrar sólo si el clic fue realmente afuera. Si cayó sobre el disparador
-      // que abrió el popover, el click del propio botón hace el toggle: cerrarlo
-      // acá era justo lo que hacía que el botón reabriera en vez de cerrar.
-      if (path.includes(activePopover)) return;
-      if (activePopoverAnchor && path.includes(activePopoverAnchor)) return;
-      closePopover();
+  // Esc (R27): una sola regla. Si hay una capa abierta se cierra SOLO la superior y el evento se consume acá: la
+  // selección y el modo del mapa no se tocan. Sin capas, Esc termina el modo del mapa y, si no hay modo, limpia la
+  // selección. En captura, para que ningún otro manejador (el editor de una celda, la página de GNAT) lo reciba antes.
+  const onEscapeKey = (ev) => {
+    if (ev.key !== "Escape") return;
+    if (layerTop()) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeTopLayer();
       return;
     }
-    if (modalIsOpen()) {
-      const card = modalBackdrop.querySelector(".modal-card");
-      if (card && path.includes(card)) return;
-      // U16: no cerrar en silencio una ventana con cambios sin guardar.
-      if (modalHasUnsavedChanges()) {
-        showToast("Hay cambios sin guardar: usá Cancelar o Guardar.");
-        return;
-      }
-      closeModal();
+    // Esc dentro de una caja de texto es de la caja: no toca la selección.
+    if (isTypingEvent(ev)) return;
+    // Deshace por capas, de la más fuerte a la más suave: modo del mapa → casillas → selección suave.
+    if (state.cursorMode !== "nav") {
+      finishPolygonDrawMode();
+    } else if (state.selected.size > 0) {
+      state.selected.clear();
+      refreshAll();
+    } else if (state.focused >= 0) {
+      state.focused = -1;
+      refreshAll();
     }
-  });
+  };
+  // Clic afuera (R27): un solo mousedown en captura sobre el documento. En captura ningún stopPropagation de un
+  // elemento (fila, mira, celda) puede esconderlo, y composedPath() atraviesa el shadow root. Cierra la capa
+  // superior si es transitoria y el clic no cayó en ella ni en su disparador (cuyo clic hace el toggle).
+  const onOutsidePointerDown = (ev) => {
+    const top = layerTop();
+    if (!top || !top.transient || layerHasEventPath(top, ev.composedPath())) return;
+    closeTopLayer();
+  };
+  doc.addEventListener("keydown", onEscapeKey, true);
+  doc.addEventListener("mousedown", onOutsidePointerDown, true);
 
   function destroy() {
     w.clearTimeout(autosaveTimer);
@@ -8518,6 +8551,9 @@
     map.un("singleclick", onMapSingleClick);
     viewportEl?.removeEventListener("contextmenu", onMapContextMenu);
     doc.removeEventListener("keydown", onKeyDown);
+    doc.removeEventListener("keydown", onEscapeKey, true);
+    doc.removeEventListener("mousedown", onOutsidePointerDown, true);
+    closeAllLayers();
     if (vectorLayer) map.removeLayer(vectorLayer);
     if (hullLayer) map.removeLayer(hullLayer);
     if (spanLayer) map.removeLayer(spanLayer);

@@ -260,5 +260,13 @@
     return tokens;
   };
 
-  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH, decideLocate, shouldSaveView, scopeOf, setScope, buildFilterTokens };
+  // Rango de selección (Shift+clic): se toma sobre el orden que el humano VE (tabla ordenada y filtrada),
+  // nunca sobre el orden de carga de los puntos. null = ancla u objetivo fuera de lo visible.
+  const rangeBetween = (displayOrder, anchor, target) => {
+    const a = displayOrder.indexOf(anchor);
+    const b = displayOrder.indexOf(target);
+    if (a < 0 || b < 0) return null;
+    return displayOrder.slice(Math.min(a, b), Math.max(a, b) + 1);
+  };
+  window.__C_TABLE_CORE = { createTableCore, drawerWidthFor, PANEL_MIN_WIDTH, decideLocate, shouldSaveView, scopeOf, setScope, buildFilterTokens, rangeBetween };
 })();

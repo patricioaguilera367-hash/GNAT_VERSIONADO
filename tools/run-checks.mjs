@@ -45,6 +45,7 @@ const SUITES = [
   { name: "filter", cmd: ["tools/harness/filter-check.mjs", "."] },
   { name: "type filter", cmd: ["tools/harness/type-filter-check.mjs", "."] },
   { name: "pole class", cmd: ["tools/harness/pole-class-check.mjs", "."] },
+  { name: "range select", cmd: ["tools/harness/range-select-check.mjs", "."] },
   { name: "status filter", cmd: ["tools/harness/status-filter-check.mjs", "."] },
   { name: "zone filter", cmd: ["tools/harness/zone-filter-check.mjs", "."] },
   { name: "prefetch", cmd: ["tools/harness/prefetch-check.mjs", "."] },
@@ -62,7 +63,8 @@ const SUITES = [
   { name: "table edit", cmd: ["tools/harness/table-edit-check.mjs", "."] },
   { name: "table paste", cmd: ["tools/harness/table-paste-check.mjs", "."] },
   { name: "ui polish", cmd: ["tools/harness/ui-polish-check.mjs", "."] },
-  { name: "ui structure", cmd: ["tools/harness/ui-structure-check.mjs", "."] }
+  { name: "ui structure", cmd: ["tools/harness/ui-structure-check.mjs", "."] },
+  { name: "ui layers static", cmd: ["tools/harness/ui-layers-static-check.mjs", "."] }
 ];
 
 const run = (label, argv) => {

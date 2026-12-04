@@ -302,8 +302,8 @@ check(
 check(
   'S21: abrir otro panel desde la cascada deja el ancla en el botón destino',
   // R25b·S8: el botón «Zonas» de la barra ya no existe; la ancla es Vista y el panel se abre con openZonePolygons().
-  !/closePopover\(\); openZonePolygons\(\);/.test(appSrc)
-    && /popoverAnchor = btnVista; openZonePolygons\(\);/.test(appSrc),
+  // R27: el ancla ya no se pasa por una variable global antes de abrir (popoverAnchor se retiró): openZonePolygons la declara en las opciones de showPopoverAt.
+  /const openZonePolygons = \(\) => \{[\s\S]*?\}, \{ anchor: btnVista \}\);/.test(appSrc),
   'el panel abierto queda anclado a un nodo desprendido y el próximo clic reabre en vez de cerrar'
 );
 
@@ -345,7 +345,7 @@ check(
 check(
   'S23: hay una sola guardia de campo de texto',
   (appSrc.match(/const isTypingTarget = /g) || []).length === 1
-    && /const inInput = isTypingTarget\(doc\.activeElement\) \|\| isTypingTarget\(ev\.target\)/.test(appSrc),
+    && /const inInput = isTypingEvent\(ev\)/.test(appSrc) && (appSrc.match(/const isTypingEvent = /g) || []).length === 1,
   'la guardia de teclado no está unificada'
 );
 check(

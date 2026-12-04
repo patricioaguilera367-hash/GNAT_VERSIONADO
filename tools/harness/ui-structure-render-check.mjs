@@ -46,7 +46,6 @@ const coord = (i) => [['-33', String(4500 + i * 5)].join('.'), ['-70', String(65
 const batch = async (zone, items) => {
   const arch = btn(/^Archivo$/i); if (!arch) return 'sin Archivo (zona ' + zone + ')';
   arch.click(); await wait(600);
-  if (!btn(/Pegar tabla|c[oó]digos desde Excel/i)) { arch.click(); await wait(600); } // tras el primer lote el menú puede quedar «abierto» para el ancla: otro clic lo reabre
   const paste = btn(/Pegar tabla|c[oó]digos desde Excel/i); if (!paste) return 'sin Pegar tabla (zona ' + zone + '; botones: ' + [...sh.querySelectorAll('button')].map((b) => b.textContent.trim()).filter(Boolean).slice(0, 14).join(' | ') + ')';
   paste.click(); await wait(700);
   const ta = sh.querySelector('.modal-card textarea'); if (!ta) return 'sin textarea';
