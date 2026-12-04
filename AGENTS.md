@@ -116,4 +116,9 @@ cambio deje el sistema más coherente, no sólo la tarea cumplida.
 - **No se lee, salvo que la tarea lo nombre:** `odd/` (specs viejas incluidas; se abre solo el
   `odd/tasks/<archivo>` citado, y desde su sección «R» concreta), `build-versions/`, `tools/spikes/`,
   `.agents/`, `Context/`, `presets/` y `src/vendor-tabulator*.js` (una línea de 455 KB: nunca).
+- **Índice de tareas: `odd/tasks/INDEX.md`**, una línea por tarea con su estado. Es lo único que se lee para
+  saber qué está cerrado y qué sigue. Una tarea CERRADA no se relee ni se vuelve a verificar: la cubre el
+  arnés, que se corre una sola vez al cerrar la unidad siguiente. Se reabre únicamente si un mensaje NUEVO
+  del humano reporta un fallo o cambia el requisito. Al cerrar una tarea, se actualiza su línea del índice
+  (no se agregan líneas de historia): ahí termina el trabajo de registro.
 - Lo terminado no se relee: se confía en tags, `git log` y el arnés (`tools/run-checks.mjs`).
