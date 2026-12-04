@@ -108,3 +108,12 @@ cambio deje el sistema más coherente, no sólo la tarea cumplida.
   y `node tools/versions.mjs X.Y.Z` muestra su diff contra la anterior. No se guardan diffs en archivos.
 - **No se borra ningún build de `build-versions/` que no tenga tag.** Con tag se puede reconstruir.
 - El push de la rama y de los tags lo hace el humano.
+
+## Retomar sin gastar contexto
+
+- **El estado vive en una sola entrada de Engram** (`gnat/estado-retoma`), no en un archivo. Se
+  reemplaza al cerrar cada unidad; no se crean entradas ni documentos de estado nuevos.
+- **No se lee, salvo que la tarea lo nombre:** `odd/` (specs viejas incluidas; se abre solo el
+  `odd/tasks/<archivo>` citado, y desde su sección «R» concreta), `build-versions/`, `tools/spikes/`,
+  `.agents/`, `Context/`, `presets/` y `src/vendor-tabulator*.js` (una línea de 455 KB: nunca).
+- Lo terminado no se relee: se confía en tags, `git log` y el arnés (`tools/run-checks.mjs`).
