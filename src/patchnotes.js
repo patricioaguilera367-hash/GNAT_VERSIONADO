@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.36",
+    "fecha": "2026-12-04",
+    "commit": "f7e1156",
+    "notas": [
+      "recognize plural 'Postes c.a.' pole class so a clicked pole is detected"
+    ]
+  },
+  {
     "version": "13.9.34",
     "fecha": "2026-12-03",
     "commit": "02352f4",
