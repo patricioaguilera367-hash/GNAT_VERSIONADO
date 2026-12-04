@@ -1,6 +1,14 @@
 // Generado por tools/patchnotes.mjs: no se edita a mano. Más nueva primero.
 window.__C_PATCHNOTES = [
   {
+    "version": "13.9.41",
+    "fecha": "2026-12-04",
+    "commit": "8777eda",
+    "notas": [
+      "one canonical layer stack (Esc closes only the top layer, outside click works everywhere), typing guard through the shadow DOM, Shift range follows the visible order, Esc clears soft selection (R27 S1-S3)"
+    ]
+  },
+  {
     "version": "13.9.36",
     "fecha": "2026-12-04",
     "commit": "f7e1156",
