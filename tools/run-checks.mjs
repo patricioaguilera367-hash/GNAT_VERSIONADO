@@ -44,6 +44,7 @@ const SUITES = [
   { name: "review", cmd: ["tools/harness/review-check.mjs"] },
   { name: "filter", cmd: ["tools/harness/filter-check.mjs", "."] },
   { name: "type filter", cmd: ["tools/harness/type-filter-check.mjs", "."] },
+  { name: "pole class", cmd: ["tools/harness/pole-class-check.mjs", "."] },
   { name: "status filter", cmd: ["tools/harness/status-filter-check.mjs", "."] },
   { name: "zone filter", cmd: ["tools/harness/zone-filter-check.mjs", "."] },
   { name: "prefetch", cmd: ["tools/harness/prefetch-check.mjs", "."] },

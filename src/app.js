@@ -930,7 +930,7 @@
   const SSEE_BRACKET_TAG = /\[\s*F?\d{4,}\s*\]/i;
   // R17: único criterio de «aparato de apertura» (lo usan resolveCodeInGnat y la precarga).
   const isOpeningOnlyText = (t) => OPENING_DEVICE_REGEX.test(t || "") && !POLE_CLASS_REGEX.test(t || "");
-  const POLE_CLASS_REGEX = /\b(poste|soporte|apoyo|retenci[oó]n|ensamblado|estructura|torre|c\.a\.)\b/i;
+  const POLE_CLASS_REGEX = /\b(postes?|soporte|apoyo|retenci[oó]n|ensamblado|estructura|torre)\b|\bc\.a\.(?!\w)/i;
   const EXCLUDE_NON_POLE_REGEX = /\b(medidor|punto de consumo|cliente|acometida|luminaria)\b/i;
   const BT_AP_SPAN_REGEX = /\b(tramo a[eé]reo ap|alumbrado|\bbt\b|baja tensi[oó]n|preensamblado\s+1x)\b/i;
 
